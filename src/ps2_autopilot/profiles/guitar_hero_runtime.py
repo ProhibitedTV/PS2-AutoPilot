@@ -102,7 +102,9 @@ class GuitarHeroRuntimeMixin:
 
         for index in range(5):
             strength = obs.hit_strengths[index]
-            if strength <= self.hit_reset_threshold and now - self._last_hit_at[index] >= self.rearm_seconds:
+            # Remember a visible gap even when it lands inside the cooldown.
+            # The next high observation still must satisfy the timing gate.
+            if strength <= self.hit_reset_threshold:
                 self._armed[index] = True
 
             if self._held[index] and obs.sustains[index]:
@@ -117,7 +119,9 @@ class GuitarHeroRuntimeMixin:
         candidates = [
             index
             for index, strength in enumerate(obs.hit_strengths)
-            if self._armed[index] and strength >= self.hit_threshold
+            if self._armed[index]
+            and strength >= self.hit_threshold
+            and now - self._last_hit_at[index] >= self.rearm_seconds
         ]
         if candidates:
             if len(candidates) > 1:
