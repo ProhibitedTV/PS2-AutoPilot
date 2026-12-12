@@ -450,7 +450,12 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
         )
 
     def _finish_learned_avoidance(self, ctx: ProfileContext) -> None:
-        if not self.learning_avoid_pending or self.navigation_commit_active:
+        if not self.learning_avoid_pending:
+            return
+        if self.navigation_commit_reason != "learned-danger":
+            self._discard_learned_avoidance(ctx)
+            return
+        if self.navigation_commit_active:
             return
         # Only a completed escape transaction owns an outcome. A menu, water
         # preemption, or missing end observation is not a successful new route.
@@ -472,8 +477,7 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
         current = self.experience.score(self.learning_current_keys)
         success = bool(
             displaced
-            and
-            not self.water_escape_active
+            and not self.water_escape_active
             and current < max(
                 self.learning_danger_threshold * 0.70,
                 self.learning_avoid_origin_score * 0.75,
