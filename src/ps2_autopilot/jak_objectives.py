@@ -221,6 +221,7 @@ class GeyserRockPlanner:
             semantic.get("pine_verified")
             and semantic.get("pine_available")
             and not semantic.get("pine_stale")
+            and semantic.get("pine_schema_verified", True)
         )
         if semantic_trusted:
             cells = self._semantic_int(semantic, "power_cells", "jak_power_cells")
@@ -247,7 +248,16 @@ class GeyserRockPlanner:
         )
 
     def _stage_for(self, cells: int | None, flies: int | None, semantic: dict[str, Any]) -> GeyserObjective:
-        if bool(semantic.get("geyser_complete")):
+        # Graduation is an explicit semantic event, not an inferred cell count.
+        # Never accept a stale/unverified flag or a truthy string such as "false".
+        complete = semantic.get("geyser_complete")
+        if (
+            semantic.get("pine_available")
+            and semantic.get("pine_verified")
+            and not semantic.get("pine_stale")
+            and semantic.get("pine_schema_verified", True)
+            and (complete is True or type(complete) is int and complete == 1)
+        ):
             return GeyserObjective.COMPLETE
         if cells is not None and cells >= 4:
             return GeyserObjective.RETURN_WARP
