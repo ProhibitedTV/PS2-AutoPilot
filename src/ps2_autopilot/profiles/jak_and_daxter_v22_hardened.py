@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ps2_autopilot.controllers.base import Controller
+from ps2_autopilot.jak_skill_engine import ActiveSkill
 
 from .base import ProfileContext
 from .jak_and_daxter_v22 import JakAndDaxterV22Profile as _JakAndDaxterV22BaseProfile
@@ -42,6 +43,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.v22_water_escape_learning_events = 0
         self.v22_last_water_escape_direction = 0.0
         self.v22_semantic_shortfall_rejections = 0
+        self.v22_platform_failure_learning_events = 0
 
     def _maybe_progress_probe(self, controller: Controller, ctx: ProfileContext) -> bool:
         # `_production_gameplay` checks the HUD probe before dispatching to `_on_foot`.
@@ -77,6 +79,44 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 self.v22_last_verification = f"xyz:{displacement:.3f}"
                 return True
         return super()._verify_atomic_skill(skill, ctx)
+
+    def _atomic_failure(self, ctx: ProfileContext, result: str) -> ActiveSkill | None:
+        item = super()._atomic_failure(ctx, result)
+        # Only exhausted, grounded platforming attempts with a verified XYZ
+        # shortfall are evidence against the launch location. Do not teach the
+        # memory that a timeout, airborne wait, or missing PINE sample is danger.
+        if (
+            item is None
+            or not self.learning_enabled
+            or result != "verify-failed"
+            or item.name not in {"jump", "double_jump", "roll_jump", "platform_chain"}
+            or not self.learning_position_validated
+            or item.start_position is None
+            or not self._trusted_semantic(ctx)
+            or self._semantic_grounded(ctx) is not True
+        ):
+            return item
+        position = self._raw_position(ctx)
+        if position is None:
+            return item
+        threshold = float(item.payload.get("min_displacement", self.v22_jump_displacement))
+        if self._distance(item.start_position, position) >= threshold:
+            return item
+        key = self.experience.position_key(item.start_position)
+        if key is None:
+            return item
+
+        # Reuse the existing mild stall penalty, not the water/death penalty
+        # or episode quarantine. Repeated failures can encourage relocation,
+        # while verified progress can rehabilitate the location.
+        self.experience.mark(
+            (key,), now=ctx.now, event="platforming-shortfall",
+            danger=self.learning_stall_penalty, stall=True,
+        )
+        self.v22_platform_failure_learning_events += 1
+        self.learning_last_event = "platforming-shortfall"
+        self.experience.maybe_save(ctx.now)
+        return item
 
     def _start_ledge_jump(self, controller: Controller, ctx: ProfileContext) -> str:
         # The base constructor starts the transaction. Service ALIGN once more with the
@@ -141,6 +181,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         state.update(
             {
                 "jak_skill_semantic_shortfall_rejections_v22": self.v22_semantic_shortfall_rejections,
+                "jak_learning_platform_failure_events_v22": self.v22_platform_failure_learning_events,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
                 "jak_learning_last_water_escape_direction_v22": (
