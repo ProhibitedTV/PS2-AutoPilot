@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from ps2_autopilot.controllers.base import Controller
 from ps2_autopilot.jak_skill_engine import ActiveSkill
+from ps2_autopilot.jak_objectives import GeyserObjective
 
 from .base import ProfileContext
+from .jak_and_daxter_v15 import VisualGoal
 from .jak_and_daxter_v22 import JakAndDaxterV22Profile as _JakAndDaxterV22BaseProfile
 
 
@@ -44,6 +46,41 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.v22_last_water_escape_direction = 0.0
         self.v22_semantic_shortfall_rejections = 0
         self.v22_platform_failure_learning_events = 0
+
+    def _completed_scout_target(self, goal: VisualGoal) -> bool:
+        flies = self.objective.flies_delta
+        return bool(
+            goal.kind == "scout_box"
+            and flies is not None and flies >= 7
+            and self.objective.stage in {
+                GeyserObjective.BLUE_ECO_DOOR,
+                GeyserObjective.CLIFF_CELL,
+                GeyserObjective.RETURN_WARP,
+            }
+        )
+
+    def _goal_has_navigation_authority(
+        self, goal: VisualGoal, *, ignore_cooldown: bool = False
+    ) -> bool:
+        # Also veto a previously cached Scout Fly target after the objective
+        # changes, even before the next expensive vision refresh.
+        if self._completed_scout_target(goal):
+            return False
+        return super()._goal_has_navigation_authority(goal, ignore_cooldown=ignore_cooldown)
+
+    def _best_visual_goal(self, frame) -> VisualGoal:
+        candidates = [
+            goal for goal in self._raw_goal_candidates(frame)
+            if not self._completed_scout_target(goal)
+        ]
+        # A high-scoring advisory hint must not hide a lower-scoring target
+        # that actually has authority to advance the current objective.
+        eligible = [
+            goal for goal in candidates
+            if goal.score >= self.goal_min_score
+            and self._goal_has_navigation_authority(goal, ignore_cooldown=True)
+        ]
+        return max(eligible or candidates, key=lambda goal: goal.score, default=VisualGoal())
 
     def _maybe_progress_probe(self, controller: Controller, ctx: ProfileContext) -> bool:
         # `_production_gameplay` checks the HUD probe before dispatching to `_on_foot`.
