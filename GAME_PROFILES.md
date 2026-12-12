@@ -8,7 +8,8 @@ PS2 AutoPilot is a multi-game PCSX2 runtime. Game-specific behavior lives behind
 | --- | --- | --- | --- | --- |
 | `madden2005` | Madden NFL 2005 | `Madden2005V32Profile` | production-candidate | `config/madden2005.yaml` |
 | `jak_and_daxter` | Jak and Daxter: The Precursor Legacy | `JakAndDaxterV22Profile` | production-candidate | `config/jak_and_daxter.yaml` |
-| `nfs_hot_pursuit_2` | Need for Speed: Hot Pursuit 2 | `NfsHotPursuit2V9Profile` | diagnostic | `config/nfs_hot_pursuit_2.yaml` |
+| `nfs_hot_pursuit_2` | Need for Speed: Hot Pursuit 2 | `NfsHotPursuit2V14Profile` | diagnostic | `config/nfs_hot_pursuit_2.yaml` |
+| `guitar_hero` | Guitar Hero (2005) | `GuitarHeroV11Profile` | diagnostic | `config/guitar_hero.yaml` |
 | `generic_chaos` | Generic smoke test | generic | diagnostic | custom |
 
 List the registry at any time:
@@ -17,7 +18,7 @@ List the registry at any time:
 ps2-autopilot --list-profiles
 ```
 
-The real-game implementations are independently versioned. Shared runtime plumbing is reused; football, platforming and racing assumptions stay inside their respective policies.
+The real-game implementations are independently versioned. Shared runtime plumbing is reused; football, platforming, racing and rhythm-game assumptions stay inside their respective policies.
 
 ## Run one game
 
@@ -37,6 +38,12 @@ Need for Speed: Hot Pursuit 2:
 
 ```bat
 run-nfs24x7.cmd
+```
+
+Guitar Hero:
+
+```bat
+run-guitar-hero24x7.cmd
 ```
 
 Equivalent explicit commands use `run24x7.cmd <config>`. The supervisor can restart AutoPilot and, when explicitly configured, relaunch PCSX2. Machine-specific emulator/game-image paths remain local.
@@ -81,13 +88,13 @@ ps2-autopilot-jak-acceptance --help
 ps2-autopilot-jak-validation --help
 ```
 
-### Need for Speed: Hot Pursuit 2 — V9
+### Need for Speed: Hot Pursuit 2 — V14
 
 NFS HP2 is the first racing policy and remains `diagnostic` while the active stack earns unattended lifecycle evidence from real PCSX2 sessions.
 
 V1 established adaptive road-corridor perception, analog steering and bounded recovery. V2 added PS2 menu topology, route planning, replay/pause ownership and You're The Cop controls. V3 added evidence-stable selected-row transactions, predictive steering, coasting and one-shot lifecycle exits. V4 added countdown launch control, Hot Pursuit hazard templates, BUSTED continuation, pursuit-racer ownership and recovery escalation. V5 added temporally confirmed traffic tracking, shortcut ownership and anti-ram behavior. V6 removed the indefinite UNKNOWN deadlock with progress-aware bootstrap and guarded fast race takeover. V7 used the fixed PS2 race HUD to keep ownership of active gameplay when road segmentation is blind. V8 added repeated wall-stall recovery and a last-resort Restart Race ladder.
 
-V9 focuses on smarter continuous racecraft, terminal robustness and 24/7 presentation:
+V9 introduced smarter continuous racecraft, terminal robustness and 24/7 presentation:
 
 - strong fixed-HUD gameplay can extend the last coherent road solution through short moving texture/shadow dropouts without allowing a stationary wall trap to inherit stale road;
 - the first wall-recovery attempts use the most recent road-center direction so the forward half of the escape points back toward the course;
@@ -99,7 +106,14 @@ V9 focuses on smarter continuous racecraft, terminal robustness and 24/7 present
 - camera switching remains disabled because changing the chase camera would invalidate the road/HUD geometry that the driving stack depends on;
 - image-only traffic steering remains opt-in pending live false-positive evidence; positive directional roadblock/shortcut/police templates still have higher-confidence ownership.
 
-Live gates are tracked in issue #129. See:
+Later revisions add stricter road masks and recovery, weak selected-row reacquisition,
+replay-chrome escape, and V14's interlock between pending evidence-backed menu
+transactions and generic bootstrap. Confirm `nfs_policy_version: 14`; inspect
+`nfs_menu_bootstrap_interlock_active`, `nfs_menu_bootstrap_interlock_events` and
+`nfs_menu_bootstrap_interlock_pending_age` during transitions. A complete
+race/recovery/replay/menu cycle and fresh unattended soak remain open.
+
+Live gates are tracked in issue #129. Historical design notes include:
 
 ```text
 NFS_HP2_V1.md
@@ -112,9 +126,42 @@ NFS_HP2_V8.md
 NFS_HP2_V9.md
 ```
 
+### Guitar Hero (2005) — V11
+
+The diagnostic rhythm-game policy uses Quick Play, setlist and difficulty routing,
+joint five-lane receptor geometry, temporal approach confirmation, bounded timing
+lead, and failure-to-setlist ownership. V11 adds local locked-highway support and
+suppresses menu morphology during launch/gameplay. Easy is the default calibration
+difficulty; whammy and Star Power remain disabled in the shipped configuration.
+
+Native validation checklist (proposed operator checks, not completed acceptance):
+
+1. Use the same PCSX2 renderer, visible window dimensions, controller mapping,
+   configuration, and song/difficulty for comparisons.
+2. Verify `gh_policy_version: 11` and observe fresh boot through Quick Play, song
+   selection and difficulty selection.
+3. Record real gameplay, including note approaches, holds, chords, and missed notes.
+   Compare observed input timing against the footage; a synthetic hit is not proof
+   of a scored note.
+4. Verify results/failure handling and the next song actually starts; a confirmation
+   input alone is not a completed transition. Inspect
+   `gh_failure_transition_wait_ticks` and `gh_title_guard_suppressions`.
+5. Retain runtime state, verbose/input logs, failure bundles, and a recording locally.
+   Compare rolling `capture_p95_ms`, `policy_p95_ms`, `loop_p95_ms`,
+   `loop_overrun_ratio` and `loop_pressure` against the 60 Hz / 16.67 ms budget.
+   The counters `gh_fast_layout_frames`, `gh_full_layout_frames` and
+   `gh_menu_score_frames_skipped` help separate acquisition from steady gameplay.
+6. Repeat complete song lifecycles before attempting a longer unattended soak.
+   Do not promote maturity without retained native evidence.
+
+Use `ps2-autopilot-doctor --config config/guitar_hero.yaml --config-only` before
+launch and repeat without `--config-only` with PCSX2 running. Stop intentionally
+with Ctrl+C or the runtime/STOP24X7 marker. No public broadcast is necessary for
+calibration.
+
 ## Why these policies stay separate
 
-Madden is dominated by menus, OCR, possession and short phase-bound controller transactions. Jak is a continuous third-person platformer with hazards, routes, objectives and movement skills. NFS is a continuous racing controller where the primary problem is extracting a drivable corridor, predicting bend direction, managing speed, avoiding traffic/police hazards, choosing shortcuts and preserving menu/race-mode ownership.
+Madden is dominated by menus, OCR, possession and short phase-bound controller transactions. Jak is a continuous third-person platformer with hazards, routes, objectives and movement skills. NFS is a continuous racing controller where the primary problem is extracting a drivable corridor, predicting bend direction, managing speed, avoiding traffic/police hazards, choosing shortcuts and preserving menu/race-mode ownership. Guitar Hero needs latency-sensitive visual note tracking, lane geometry and rhythm-specific input timing.
 
 Those semantics should not become branches inside one giant profile. The registry keeps them behind the same runtime contract while each game owns its own perception and policy state.
 
