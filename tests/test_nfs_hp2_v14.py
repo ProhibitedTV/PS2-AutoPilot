@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ps2_autopilot.controllers.base import Controller
+from ps2_autopilot.nfs_hp2_vision import RoadObservation
 from ps2_autopilot.profiles.base import ProfileContext
 from ps2_autopilot.profiles.nfs_hot_pursuit_2_v14 import NfsHotPursuit2V14Profile
 from ps2_autopilot.vision import TemplateMatch
@@ -176,3 +178,38 @@ def test_v14_telemetry_exposes_interlock_state():
     assert state["nfs_menu_bootstrap_interlock_events"] == 1
     assert state["nfs_menu_bootstrap_interlock_pending_action"] == "confirm"
     assert state["nfs_menu_bootstrap_interlock_pending_age"] == 1.0
+
+
+@pytest.mark.parametrize("next_time", [12.0, 10.0, 9.9])
+def test_steering_prediction_reseeds_after_gap_or_nonadvancing_clock(next_time):
+    profile = NfsHotPursuit2V14Profile({})
+    profile.last_prediction_at = 10.0
+    profile.previous_center_x = -0.65
+    profile.previous_curvature = -0.4
+    profile.center_rate = 2.0
+    profile.curvature_rate = -2.0
+    profile.road = RoadObservation(0.9, 0.25, 0.15, 0.55, 0.35, 0.4)
+
+    ctx = _ctx(now=next_time)
+    profile._update_prediction(ctx)
+
+    assert profile.center_rate == 0.0
+    assert profile.curvature_rate == 0.0
+    assert profile.predicted_center_x == pytest.approx(0.25)
+    assert profile.predicted_curvature == pytest.approx(0.15)
+    assert profile.last_prediction_at == next_time
+    assert profile.telemetry(ctx)["nfs_steering_prediction_resets"] == 1
+
+
+def test_steering_prediction_keeps_lead_for_contiguous_road_samples():
+    profile = NfsHotPursuit2V14Profile(
+        {"steering_prediction_seconds": 0.15, "center_rate_gain": 1.0}
+    )
+    profile.road = RoadObservation(0.9, 0.0, 0.0, 0.55, 0.35, 0.4)
+    profile._update_prediction(_ctx(now=10.0))
+    profile.road = RoadObservation(0.9, 0.1, 0.05, 0.55, 0.35, 0.4)
+    profile._update_prediction(_ctx(now=10.1))
+
+    assert profile.center_rate > 0.0
+    assert profile.predicted_center_x > profile.road.center_x
+    assert profile.steering_prediction_resets == 0
