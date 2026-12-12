@@ -41,6 +41,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.v22_water_entry_keys: tuple[str, ...] = ()
         self.v22_water_escape_learning_events = 0
         self.v22_last_water_escape_direction = 0.0
+        self.v22_semantic_shortfall_rejections = 0
 
     def _maybe_progress_probe(self, controller: Controller, ctx: ProfileContext) -> bool:
         # `_production_gameplay` checks the HUD probe before dispatching to `_on_foot`.
@@ -59,6 +60,22 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         grounded = self._semantic_grounded(ctx)
         if grounded is False and not bool(skill.payload.get("allow_air_success", False)):
             return False
+        # A trusted, movement-validated XYZ sample is stronger than optical
+        # motion. Camera rotation/animation must not turn a short or stalled
+        # jump into a successful platforming outcome.
+        if self.learning_position_validated and skill.start_position is not None:
+            position = self._raw_position(ctx)
+            if position is not None:
+                displacement = self._distance(skill.start_position, position)
+                threshold = float(skill.payload.get("min_displacement", self.v22_jump_displacement))
+                if displacement < threshold:
+                    self.v22_semantic_shortfall_rejections += 1
+                    return False
+                self.v22_semantic_verifications += 1
+                if grounded is True:
+                    self.v22_grounded_verifications += 1
+                self.v22_last_verification = f"xyz:{displacement:.3f}"
+                return True
         return super()._verify_atomic_skill(skill, ctx)
 
     def _start_ledge_jump(self, controller: Controller, ctx: ProfileContext) -> str:
@@ -123,6 +140,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         state = super().telemetry(ctx)
         state.update(
             {
+                "jak_skill_semantic_shortfall_rejections_v22": self.v22_semantic_shortfall_rejections,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
                 "jak_learning_last_water_escape_direction_v22": (
