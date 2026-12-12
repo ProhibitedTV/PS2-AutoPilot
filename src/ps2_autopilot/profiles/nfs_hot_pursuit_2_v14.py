@@ -47,6 +47,12 @@ class NfsHotPursuit2V14Profile(NfsHotPursuit2V13Profile):
                 self.steering_prediction_resets += 1
         super()._update_prediction(ctx)
 
+    def _send_racing_steer(self, controller: Controller, steer: float) -> None:
+        # V3/V4/V5 each emit a stick update before V11's final clamp. Bound
+        # each physical output, not the requested steering used by corner
+        # speed control and hazard/shortcut arbitration.
+        controller.set_left_stick(self._clamp(steer, self.racing_max_steer), 0.0)
+
     def _drive(self, controller: Controller, ctx: ProfileContext) -> str:
         # V11 can bypass V3's low-motion timer during launch or moving-blind
         # driving. An old low-motion sample must not survive those paths.
