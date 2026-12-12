@@ -50,16 +50,31 @@ class RuntimeRetention:
             return 0
 
     @classmethod
-    def _remove_path(cls, path: Path) -> int:
+    def _remove_path(cls, path: Path) -> int | None:
+        """Return removed bytes, or None if deletion was not completed."""
         size = cls._path_size(path)
         try:
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
             else:
-                path.unlink(missing_ok=True)
+                path.unlink()
         except OSError:
-            return 0
+            # Windows may temporarily lock evidence files. Do not claim that
+            # a failed (or partially completed) deletion reclaimed its size.
+            return None
         return size
+
+    @staticmethod
+    def _oldest_first(paths) -> list[Path]:
+        # A log can rotate or another writer can remove a bundle between
+        # discovery and stat. Ignore unavailable entries for this prune pass.
+        dated = []
+        for path in paths:
+            try:
+                dated.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        return [path for _, path in sorted(dated)]
 
     def total_bytes(self) -> int:
         return self._path_size(self.root)
@@ -67,43 +82,46 @@ class RuntimeRetention:
     def clear_previous_run(self) -> RetentionResult:
         """Delete previous runtime artifacts while preserving an explicit stop flag."""
 
-        before = self.total_bytes()
         removed_items = 0
         removed_bytes = 0
         for path in list(self.root.iterdir()):
             if path.name.upper() == "STOP24X7":
                 continue
-            removed_bytes += self._remove_path(path)
-            removed_items += 1
+            size = self._remove_path(path)
+            if size is not None:
+                removed_bytes += size
+                removed_items += 1
         self.root.mkdir(parents=True, exist_ok=True)
-        return RetentionResult(removed_items, removed_bytes, max(0, before - removed_bytes))
+        return RetentionResult(removed_items, removed_bytes, self.total_bytes())
 
     def _prune_counted_dirs(self, parent: Path, limit: int) -> tuple[int, int]:
         if not parent.exists():
             return 0, 0
-        items = sorted(
-            (p for p in parent.iterdir() if p.is_dir()),
-            key=lambda p: p.stat().st_mtime,
-        )
+        items = self._oldest_first(p for p in parent.iterdir() if p.is_dir())
         removed_items = removed_bytes = 0
         while len(items) > limit:
             victim = items.pop(0)
-            removed_bytes += self._remove_path(victim)
-            removed_items += 1
+            size = self._remove_path(victim)
+            if size is not None:
+                removed_bytes += size
+                removed_items += 1
         return removed_items, removed_bytes
 
     def _prune_unknown_count(self) -> tuple[int, int]:
         parent = self.root / "unknown"
         if not parent.exists():
             return 0, 0
-        pngs = sorted(parent.glob("*.png"), key=lambda p: p.stat().st_mtime)
+        pngs = self._oldest_first(parent.glob("*.png"))
         removed_items = removed_bytes = 0
         while len(pngs) > self.max_unknown_captures:
             image = pngs.pop(0)
             meta = image.with_suffix(".json")
-            removed_bytes += self._remove_path(image)
+            size = self._remove_path(image)
+            if size is None:
+                continue
+            removed_bytes += size
             if meta.exists():
-                removed_bytes += self._remove_path(meta)
+                removed_bytes += self._remove_path(meta) or 0
             removed_items += 1
         return removed_items, removed_bytes
 
@@ -122,7 +140,7 @@ class RuntimeRetention:
         # logs/state are touched.
         candidates.extend(self.root.glob("*.jsonl.1"))
         candidates.extend(self.root.glob("*.log.1"))
-        return sorted(candidates, key=lambda p: p.stat().st_mtime)
+        return self._oldest_first(candidates)
 
     def prune(self) -> RetentionResult:
         removed_items = removed_bytes = 0
@@ -144,11 +162,11 @@ class RuntimeRetention:
                 if victim.suffix.lower() == ".png" and victim.parent.name == "unknown":
                     meta = victim.with_suffix(".json")
                     size = self._remove_path(victim)
-                    if meta.exists():
-                        size += self._remove_path(meta)
+                    if size is not None and meta.exists():
+                        size += self._remove_path(meta) or 0
                 else:
                     size = self._remove_path(victim)
-                if size:
+                if size is not None:
                     removed_items += 1
                     removed_bytes += size
                     total = max(0, total - size)
