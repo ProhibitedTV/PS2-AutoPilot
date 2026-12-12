@@ -4,8 +4,10 @@ import numpy as np
 import pytest
 
 from ps2_autopilot.controllers.base import Controller
+from ps2_autopilot.nfs_hp2_hud import GameplayHudObservation
 from ps2_autopilot.nfs_hp2_vision import RoadObservation
 from ps2_autopilot.profiles.base import ProfileContext
+from ps2_autopilot.profiles.nfs_hot_pursuit_2 import NfsPhase
 from ps2_autopilot.profiles.nfs_hot_pursuit_2_v14 import NfsHotPursuit2V14Profile
 from ps2_autopilot.vision import TemplateMatch
 
@@ -213,3 +215,47 @@ def test_steering_prediction_keeps_lead_for_contiguous_road_samples():
     assert profile.center_rate > 0.0
     assert profile.predicted_center_x > profile.road.center_x
     assert profile.steering_prediction_resets == 0
+
+
+def test_moving_blind_breaks_old_stall_evidence_before_road_reacquisition():
+    profile = NfsHotPursuit2V14Profile(
+        {"launch_guard_seconds": 1.0, "stall_seconds": 1.8}
+    )
+    controller = FakeController()
+    profile.phase = NfsPhase.RACING
+    profile.phase_since = 0.0
+    profile.hud = GameplayHudObservation(0.95, 0.95, 0.95, 0.95, 0.80)
+    good_road = RoadObservation(0.9, 0.0, 0.0, 0.55, 0.35, 0.4)
+
+    profile.road = good_road
+    profile._drive(controller, _ctx(now=10.0, motion=0.0))
+    assert profile.low_motion_since == 10.0
+
+    profile.road = RoadObservation.unavailable("no-corridor")
+    action = profile._drive(controller, _ctx(now=11.0, motion=0.03))
+    assert action.startswith("v11 moving-blind")
+    assert profile.low_motion_since is None
+
+    profile.road = good_road
+    profile._drive(controller, _ctx(now=12.0, motion=0.0))
+    assert profile.low_motion_since == 12.0
+    assert profile.stall_recoveries == 0
+    assert profile.telemetry(_ctx(now=12.0))["nfs_stall_evidence_resets"] == 1
+
+    # Continuous fresh low-motion evidence still earns a genuine recovery.
+    profile._drive(controller, _ctx(now=14.0, motion=0.0))
+    assert profile.stall_recoveries == 1
+
+
+def test_launch_guard_clears_previous_race_stall_timer():
+    profile = NfsHotPursuit2V14Profile({"launch_guard_seconds": 4.0})
+    profile.phase = NfsPhase.RACING
+    profile.phase_since = 20.0
+    profile.low_motion_since = 10.0
+    profile.road = RoadObservation(0.9, 0.0, 0.0, 0.55, 0.35, 0.4)
+    action = profile._drive(FakeController(), _ctx(now=20.2, motion=0.0))
+
+    assert action.startswith("v11 launch guard")
+    assert profile.low_motion_since is None
+    assert profile.stall_evidence_resets == 1
+    assert profile.stall_recoveries == 0
