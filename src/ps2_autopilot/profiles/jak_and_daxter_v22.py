@@ -56,6 +56,7 @@ class JakAndDaxterV22Profile(JakAndDaxterV21Profile):
 
         self.v22_skill_preemptions = 0
         self.v22_skill_timeouts = 0
+        self.v22_retry_baseline_resets = 0
         self.v22_semantic_verifications = 0
         self.v22_motion_verifications = 0
         self.v22_grounded_verifications = 0
@@ -458,6 +459,13 @@ class JakAndDaxterV22Profile(JakAndDaxterV21Profile):
             if not self.atomic_skills.phase_done(ctx.now):
                 self.current_action = f"jak: V22 {skill.name} ALIGN"
                 return self.current_action
+            if skill.retries:
+                # Recovery and realignment are not successful jump displacement.
+                # Start each retried COMMIT with fresh, validated position evidence.
+                skill.start_position = (
+                    self._raw_position(ctx) if self.learning_position_validated else None
+                )
+                self.v22_retry_baseline_resets += 1
             self._reset_button_gate(skill)
             self.atomic_skills.transition("commit", now=ctx.now, seconds=0.0)
             phase = "commit"
@@ -468,8 +476,8 @@ class JakAndDaxterV22Profile(JakAndDaxterV21Profile):
             if not self.atomic_skills.phase_done(ctx.now):
                 self.current_action = f"jak: V22 {skill.name} RECOVER"
                 return self.current_action
-            # Retry from a fresh alignment while preserving the original start point;
-            # VERIFY therefore demands that the whole bounded attempt actually moved.
+            # Retry from a fresh alignment. The next COMMIT establishes a new
+            # displacement baseline without extending the original deadline.
             self.atomic_skills.transition("align", now=ctx.now, seconds=self.v22_align_seconds)
             self.current_action = f"jak: V22 {skill.name} RETRY ALIGN"
             return self.current_action
@@ -642,6 +650,7 @@ class JakAndDaxterV22Profile(JakAndDaxterV21Profile):
                 "jak_skill_engine_version": "atomic-v1",
                 "jak_skill_preemptions_v22": self.v22_skill_preemptions,
                 "jak_skill_timeouts_v22": self.v22_skill_timeouts,
+                "jak_skill_retry_baseline_resets_v22": self.v22_retry_baseline_resets,
                 "jak_skill_semantic_verifications_v22": self.v22_semantic_verifications,
                 "jak_skill_motion_verifications_v22": self.v22_motion_verifications,
                 "jak_skill_grounded_verifications_v22": self.v22_grounded_verifications,
