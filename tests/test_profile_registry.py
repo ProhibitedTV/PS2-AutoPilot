@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from ps2_autopilot.profiles import GuitarHeroProfile, Madden2005Profile
@@ -13,6 +15,7 @@ from ps2_autopilot.profiles.guitar_hero_v10 import GuitarHeroV10Profile
 from ps2_autopilot.profiles.guitar_hero_v11 import GuitarHeroV11Profile
 from ps2_autopilot.profiles.jak_and_daxter_v22_hardened import JakAndDaxterV22Profile
 from ps2_autopilot.profiles.madden2005_v32 import Madden2005V32Profile
+from ps2_autopilot.profiles.nfs_hot_pursuit_2_v14 import NfsHotPursuit2V14Profile
 from ps2_autopilot.profiles.registry import (
     build_profile,
     canonical_profile_name,
@@ -57,9 +60,38 @@ def test_registry_selects_exact_active_jak_v22_without_reusing_madden():
 
 def test_registry_listing_contains_real_games():
     names = {spec.name for spec in list_profile_specs()}
-    assert {"madden2005", "jak_and_daxter", "guitar_hero"} <= names
+    assert {"madden2005", "jak_and_daxter", "guitar_hero", "nfs_hot_pursuit_2"} <= names
 
 
 def test_unknown_profile_has_useful_error():
     with pytest.raises(ValueError, match="Available profiles"):
         build_profile({"name": "not_a_real_game"})
+
+
+def test_registry_selects_exact_active_nfs_v14_factory():
+    profile = build_profile({"name": "nfs_hp2"})
+    assert type(profile) is NfsHotPursuit2V14Profile
+    assert get_profile_spec("nfs").maturity == "diagnostic"
+
+
+@pytest.mark.parametrize("filename", ["README.md", "GAME_PROFILES.md"])
+def test_documented_game_table_matches_active_registry(filename):
+    root = Path(__file__).resolve().parents[1]
+    lines = (root / filename).read_text(encoding="utf-8").splitlines()
+    rows = {}
+    for line in lines:
+        if not line.startswith("| `"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) >= 4:
+            rows[cells[0].strip("`")] = cells
+
+    for spec in list_profile_specs():
+        assert spec.name in rows, f"{filename}: missing {spec.name}"
+        cells = rows[spec.name]
+        assert cells[3] == spec.maturity, f"{filename}: stale maturity for {spec.name}"
+        if spec.name != "generic_chaos":
+            profile = spec.factory({"ocr_enabled": False})
+            assert cells[2] == f"`{type(profile).__name__}`", (
+                f"{filename}: stale policy for {spec.name}"
+            )
