@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import pytest
 
 from ps2_autopilot.jak_experience import JakExperienceMemory
 from ps2_autopilot.profiles.base import ProfileContext
@@ -151,3 +152,51 @@ def test_registry_promotes_jak_to_v21(tmp_path):
         }
     )
     assert isinstance(p, JakAndDaxterV21Profile)
+
+
+def _start_learned_escape(p):
+    p.learning_position_validated = True
+    key = p.experience.position_key((0.0, 0.0, 0.0))
+    p.learning_current_keys = (key,)
+    p.experience.mark((key,), now=1.0, event="danger", danger=2.0)
+    p.learning_current_danger = 2.0
+    p._start_learned_avoidance(ctx(2.0))
+    return key
+
+
+@pytest.mark.parametrize("outcome", ["aborted", "replaced", "missing_position", "missing_keys"])
+def test_unverified_escape_does_not_learn_direction(tmp_path, outcome):
+    p = profile(tmp_path)
+    key = _start_learned_escape(p)
+    p.navigation_commit_active = False
+    p.learning_current_keys = ("scene:new",)
+    if outcome != "aborted":
+        p.navigation_commit_completions += 1
+    if outcome == "replaced":
+        p.navigation_commit_reason = "generic-stagnation"
+    if outcome == "missing_keys":
+        p.learning_current_keys = ()
+    p._finish_learned_avoidance(ctx(5.0, x=4.0, semantic=outcome != "missing_position"))
+    assert not p.learning_avoid_pending
+    assert p.learning_avoid_unverified == 1
+    assert p.learning_avoid_successes == p.learning_avoid_failures == 0
+    assert p.experience.preferred_escape_direction((key,)) is None
+    assert p.experience.score((key,)) == 2.0
+
+
+@pytest.mark.parametrize("x, success", [(0.0, False), (4.0, True)])
+def test_completed_escape_checks_displacement_before_learning(tmp_path, x, success):
+    p = profile(tmp_path)
+    key = _start_learned_escape(p)
+    p.navigation_commit_active = False
+    p.navigation_commit_completions += 1
+    p.learning_current_keys = ("scene:new",)
+    p._finish_learned_avoidance(ctx(5.0, x=x))
+    assert not p.learning_avoid_pending
+    assert p.learning_avoid_unverified == 0
+    assert p.learning_avoid_successes == int(success)
+    assert p.learning_avoid_failures == int(not success)
+    assert p.experience.preferred_escape_direction((key,)) is not None
+    assert p.experience.score((key,)) == pytest.approx(2.0 if success else 2.25)
+    p._finish_learned_avoidance(ctx(6.0, x=x))
+    assert p.learning_avoid_successes + p.learning_avoid_failures == 1

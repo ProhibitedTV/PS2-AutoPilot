@@ -135,6 +135,9 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
         self.learning_avoid_origin_keys: tuple[str, ...] = ()
         self.learning_avoid_origin_score = 0.0
         self.learning_avoid_direction = 0.0
+        self.learning_avoid_start_position: tuple[float, float, float] | None = None
+        self.learning_avoid_start_completions = 0
+        self.learning_avoid_unverified = 0
 
         self.learning_water_entries = 0
         self.learning_deaths_seen = 0
@@ -427,6 +430,10 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
     def _start_learned_avoidance(self, ctx: ProfileContext) -> None:
         direction = self._choose_learned_escape_direction()
         self.learning_avoid_pending = True
+        self.learning_avoid_start_completions = self.navigation_commit_completions
+        self.learning_avoid_start_position = (
+            self._raw_position(ctx) if self.learning_position_validated else None
+        )
         self.learning_avoid_origin_keys = self.learning_current_keys
         self.learning_avoid_origin_score = max(
             self.learning_current_danger,
@@ -443,11 +450,34 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
         )
 
     def _finish_learned_avoidance(self, ctx: ProfileContext) -> None:
-        if not self.learning_avoid_pending or self.navigation_commit_active:
+        if not self.learning_avoid_pending:
             return
+        if self.navigation_commit_reason != "learned-danger":
+            self._discard_learned_avoidance(ctx)
+            return
+        if self.navigation_commit_active:
+            return
+        # Only a completed escape transaction owns an outcome. A menu, water
+        # preemption, or missing end observation is not a successful new route.
+        if (
+            self.navigation_commit_completions <= self.learning_avoid_start_completions
+            or not self.learning_current_keys
+        ):
+            self._discard_learned_avoidance(ctx)
+            return
+        position = self._raw_position(ctx) if self.learning_position_validated else None
+        if self.learning_avoid_start_position is not None and position is None:
+            self._discard_learned_avoidance(ctx)
+            return
+        displaced = (
+            self.learning_avoid_start_position is None
+            or self._distance(self.learning_avoid_start_position, position)
+            >= self.learning_position_validation_min
+        )
         current = self.experience.score(self.learning_current_keys)
         success = bool(
-            not self.water_escape_active
+            displaced
+            and not self.water_escape_active
             and current < max(
                 self.learning_danger_threshold * 0.70,
                 self.learning_avoid_origin_score * 0.75,
@@ -471,10 +501,19 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
                 event="learned-escape-failure",
                 danger=0.25,
             )
+        self._clear_learned_avoidance(ctx)
+
+    def _discard_learned_avoidance(self, ctx: ProfileContext) -> None:
+        self.learning_avoid_unverified += 1
+        self.learning_last_event = "learned-escape-unverified"
+        self._clear_learned_avoidance(ctx)
+
+    def _clear_learned_avoidance(self, ctx: ProfileContext) -> None:
         self.learning_avoid_pending = False
         self.learning_avoid_origin_keys = ()
         self.learning_avoid_origin_score = 0.0
         self.learning_avoid_direction = 0.0
+        self.learning_avoid_start_position = None
         self.learning_avoid_cooldown_until = max(
             self.learning_avoid_cooldown_until,
             ctx.now + self.learning_avoid_cooldown_seconds * 0.5,
@@ -515,6 +554,9 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
         )
 
         action = super().tick(controller, ctx)
+
+        if self.learning_avoid_pending and self.phase != JakPhase.GAMEPLAY:
+            self._discard_learned_avoidance(ctx)
 
         if self.phase == JakPhase.DEATH and phase_before != JakPhase.DEATH:
             self._record_death(ctx)
@@ -576,6 +618,7 @@ class JakAndDaxterV21Profile(JakAndDaxterV20Profile):
                 "jak_learning_avoidances": self.learning_avoidances,
                 "jak_learning_avoid_successes": self.learning_avoid_successes,
                 "jak_learning_avoid_failures": self.learning_avoid_failures,
+                "jak_learning_avoid_unverified": self.learning_avoid_unverified,
                 "jak_learning_episode_blocks": self.learning_episode_blocks,
                 "jak_learning_avoid_pending": self.learning_avoid_pending,
                 "jak_learning_last_event_v21": self.learning_last_event,
