@@ -172,3 +172,56 @@ def test_v11_telemetry_exposes_route_guard_and_fast_path_counters():
     assert "gh_full_layout_frames" in state
     assert "gh_menu_score_frames_skipped" in state
     assert "gh_title_guard_suppressions" in state
+
+
+def test_full_reacquisition_extracts_each_lane_once_per_frame(monkeypatch):
+    from ps2_autopilot.guitar_hero_vision_v8 import GuitarHeroVisionV8
+
+    calls = []
+    original = GuitarHeroVisionV8._lane_candidates
+
+    def count_candidates(self, mask):
+        calls.append(mask)
+        return original(self, mask)
+
+    vision = GuitarHeroVisionV11(_cfg())
+    for _ in range(3):
+        vision.analyze(_highway())
+    assert vision.layout_locked
+    monkeypatch.setattr(GuitarHeroVisionV8, "_lane_candidates", count_candidates)
+
+    blank = np.zeros_like(_highway())
+    for _ in range(2):
+        calls.clear()
+        obs = vision.analyze(blank)
+        assert len(calls) == 5
+        assert len({id(mask) for mask in calls}) == 5
+        assert vision.lock_support == 0
+        assert obs.hit_strengths == (0.0,) * 5
+        assert vision._candidate_cache is None
+
+
+def test_reacquisition_cache_preserves_uncached_observations():
+    from ps2_autopilot.guitar_hero_vision_v8 import GuitarHeroVisionV8
+
+    class UncachedVision(GuitarHeroVisionV11):
+        def _lane_candidates(self, mask):
+            return GuitarHeroVisionV8._lane_candidates(self, mask)
+
+    cached = GuitarHeroVisionV11(_cfg())
+    reference = UncachedVision(_cfg())
+    highway = _highway()
+    shifted = np.roll(highway, 70, axis=1)
+    blank = np.zeros_like(highway)
+    frames = [highway] * 4 + [blank, shifted, shifted, shifted, highway]
+    for frame in frames:
+        observed = cached.analyze(frame)
+        expected = reference.analyze(frame)
+        assert observed.receptor_centers == expected.receptor_centers
+        assert observed.receptor_confidence == expected.receptor_confidence
+        assert observed.gameplay_confidence == expected.gameplay_confidence
+        assert observed.hit_strengths == expected.hit_strengths
+        assert observed.sustains == expected.sustains
+        assert cached.note_gaps == reference.note_gaps
+        assert cached.lock_support == reference.lock_support
+        assert cached.layout_locked == reference.layout_locked
