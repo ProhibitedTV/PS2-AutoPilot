@@ -296,3 +296,50 @@ def test_stop_marker_is_consumed_after_supervisor_stop(tmp_path):
     assert not supervisor.stop_path.exists()
     state = json.loads(supervisor.telemetry.state_path.read_text(encoding="utf-8"))
     assert state["supervisor_status"] == "stopped"
+
+
+def test_spawn_emulator_matches_doctor_for_relative_executable(tmp_path, monkeypatch):
+    from ps2_autopilot.config_preflight import validate_static_config
+
+    launch_dir = tmp_path / "emulator folder"
+    executable = launch_dir / "bin" / "pcsx2-qt.exe"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    cfg = enabled_emulator(
+        emulator_cwd="emulator folder",
+        emulator_command=["bin/pcsx2-qt.exe", "game with spaces.iso"],
+    )
+    findings = validate_static_config(app_config(cfg), tmp_path)
+    assert all(finding.ok for finding in findings)
+    expected = next(
+        finding.detail for finding in findings
+        if finding.label == "supervisor emulator executable"
+    )
+
+    calls = []
+    handle = object()
+
+    def fake_popen(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return handle
+
+    monkeypatch.setattr("ps2_autopilot.supervisor.subprocess.Popen", fake_popen)
+    supervisor = make_supervisor(tmp_path, supervisor_cfg=cfg)
+    assert supervisor._spawn_emulator(
+        supervisor.cfg.emulator.command, supervisor.cfg.emulator.cwd
+    ) is handle
+    argv, kwargs = calls[0]
+    assert argv == [expected, "game with spaces.iso"]
+    assert Path(argv[0]).is_absolute()
+    assert kwargs["cwd"] == str(launch_dir.resolve())
+    assert not kwargs.get("shell", False)
+
+
+def test_spawn_emulator_rejects_missing_explicit_path_without_popen(tmp_path, monkeypatch):
+    def unexpected_popen(*args, **kwargs):
+        pytest.fail("missing executable must not reach Popen")
+
+    monkeypatch.setattr("ps2_autopilot.supervisor.subprocess.Popen", unexpected_popen)
+    supervisor = make_supervisor(tmp_path)
+    with pytest.raises(FileNotFoundError, match="emulator executable not found"):
+        supervisor._spawn_emulator(("./missing-pcsx2.exe", "game.iso"), None)
