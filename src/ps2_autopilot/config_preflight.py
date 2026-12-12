@@ -83,18 +83,9 @@ def validate_static_config(
         return tuple(findings)
 
     cwd = resolve_emulator_cwd(root, emulator.cwd)
-    if not emulator.cwd:
-        findings.append(
-            PreflightFinding(cwd.is_dir(), "supervisor emulator cwd", str(cwd))
-        )
-    else:
-        findings.append(
-            PreflightFinding(
-                cwd.is_dir(),
-                "supervisor emulator cwd",
-                str(cwd),
-            )
-        )
+    findings.append(
+        PreflightFinding(cwd.is_dir(), "supervisor emulator cwd", str(cwd))
+    )
 
     executable = emulator.command[0]
     resolved = resolve_emulator_executable(
