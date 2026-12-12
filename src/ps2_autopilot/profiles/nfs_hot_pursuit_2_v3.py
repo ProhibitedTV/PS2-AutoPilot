@@ -381,6 +381,9 @@ class NfsHotPursuit2V3Profile(NfsHotPursuit2V2Profile):
             self.road.curvature + self.curvature_rate * horizon * self.curvature_rate_gain
         )
 
+    def _send_racing_steer(self, controller: Controller, steer: float) -> None:
+        controller.set_left_stick(steer, 0.0)
+
     def _drive(self, controller: Controller, ctx: ProfileContext) -> str:
         if self.road.confidence < self.drive_confidence:
             self.low_motion_since = None
@@ -420,7 +423,7 @@ class NfsHotPursuit2V3Profile(NfsHotPursuit2V2Profile):
             self.max_steer,
         )
         self.last_steer = steer
-        controller.set_left_stick(steer, 0.0)
+        self._send_racing_steer(controller, steer)
 
         self.turn_demand = max(
             abs(steer),
