@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import time
@@ -13,6 +14,35 @@ from typing import Any, Callable, Protocol
 
 from .config import AppConfig
 from .window import PCSX2Window
+
+
+def resolve_emulator_cwd(project_root: Path, value: str | None) -> Path:
+    path = Path(value).expanduser() if value else Path(".")
+    return (project_root / path).resolve()
+
+
+def resolve_emulator_executable(
+    executable: str,
+    *,
+    cwd: Path,
+    which: Callable[[str], str | None] = shutil.which,
+) -> Path | None:
+    """Resolve the same executable for static preflight and actual Popen."""
+    raw = Path(executable).expanduser()
+    if raw.is_absolute():
+        return raw if raw.is_file() else None
+
+    # Path normalizes away "./", so check the original spelling as well.
+    if os.path.dirname(executable) or raw.parent != Path("."):
+        candidate = cwd / raw
+        return candidate.resolve() if candidate.is_file() else None
+
+    discovered = which(executable)
+    if discovered and Path(discovered).is_file():
+        return Path(discovered).resolve()
+
+    candidate = cwd / raw
+    return candidate.resolve() if candidate.is_file() else None
 
 
 @dataclass(frozen=True)
@@ -249,15 +279,14 @@ class AutopilotSupervisor:
         return subprocess.Popen(command, cwd=str(self.project_root), env=env)
 
     def _spawn_emulator(self, command: tuple[str, ...], cwd: str | None) -> Any:
-        launch_cwd = cwd
-        if launch_cwd:
-            launch_path = Path(launch_cwd)
-            if not launch_path.is_absolute():
-                launch_cwd = str((self.project_root / launch_path).resolve())
-        kwargs: dict[str, Any] = {"cwd": launch_cwd or str(self.project_root)}
+        launch_cwd = resolve_emulator_cwd(self.project_root, cwd)
+        executable = resolve_emulator_executable(command[0], cwd=launch_cwd)
+        if executable is None:
+            raise FileNotFoundError(f"emulator executable not found: {command[0]}")
+        kwargs: dict[str, Any] = {"cwd": str(launch_cwd)}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        return subprocess.Popen(list(command), **kwargs)
+        return subprocess.Popen([str(executable), *command[1:]], **kwargs)
 
     @staticmethod
     def _terminate_pid(pid: int) -> bool:
