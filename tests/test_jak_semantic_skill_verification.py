@@ -125,3 +125,63 @@ def test_initial_commit_preserves_existing_displacement_baseline():
     profile._service_atomic_skill(None, _context(x=0.1, now=1.2))
     assert skill.start_position == (0.0, 0.0, 0.0)
     assert profile.v22_retry_baseline_resets == 0
+
+
+def _begin_failed_platform_attempt(profile, *, name="platform_chain"):
+    profile.learning_position_validated = True
+    profile.learning_current_position = (0.0, 0.0, 0.0)
+    profile._begin_atomic(
+        name, _context(now=1.0), heading=0.0, forward=0.5,
+        reason="platform-learning-test",
+        payload={"min_displacement": 0.28, "max_retries": 0},
+    )
+    profile.atomic_skills.transition("verify", now=1.8)
+
+
+def test_verified_platform_shortfall_teaches_only_launch_bucket(tmp_path):
+    from ps2_autopilot.jak_experience import JakExperienceMemory
+
+    path = tmp_path / "experience.json"
+    profile = JakAndDaxterV22Profile({"learning_memory_path": str(path)})
+    _begin_failed_platform_attempt(profile)
+    launch_key = profile.experience.position_key((0.0, 0.0, 0.0))
+    profile.learning_current_keys = ("scene:unrelated",)
+    item = profile._atomic_failure(_context(x=0.1, now=3.0), "verify-failed")
+
+    assert item is not None
+    assert profile.v22_platform_failure_learning_events == 1
+    assert set(profile.experience.cells) == {launch_key}
+    assert profile.experience.cells[launch_key].danger == pytest.approx(profile.learning_stall_penalty)
+    assert profile.experience.cells[launch_key].stalls == 1
+    assert not profile.learning_episode_avoid_keys
+    assert profile._atomic_failure(_context(x=0.1, now=3.1), "verify-failed") is None
+    assert profile.v22_platform_failure_learning_events == 1
+    profile.experience.maybe_save(3.1, force=True)
+    reloaded = JakExperienceMemory(path)
+    assert reloaded.score((launch_key,)) == pytest.approx(profile.learning_stall_penalty)
+
+
+@pytest.mark.parametrize(
+    "result, x, grounded, stale, enabled, name",
+    [
+        ("timeout", 0.1, True, False, True, "platform_chain"),
+        ("verify-failed", 0.1, False, False, True, "platform_chain"),
+        ("verify-failed", 0.1, True, True, True, "platform_chain"),
+        ("verify-failed", 0.5, True, False, True, "platform_chain"),
+        ("verify-failed", 0.1, True, False, False, "platform_chain"),
+        ("verify-failed", 0.1, True, False, True, "dive"),
+    ],
+)
+def test_ambiguous_or_nonplatform_failure_does_not_teach_route_danger(
+    tmp_path, result, x, grounded, stale, enabled, name
+):
+    profile = JakAndDaxterV22Profile({
+        "learning_enabled": enabled,
+        "learning_memory_path": str(tmp_path / "experience.json"),
+    })
+    _begin_failed_platform_attempt(profile, name=name)
+    profile._atomic_failure(
+        _context(x=x, grounded=grounded, stale=stale, now=3.0), result
+    )
+    assert profile.v22_platform_failure_learning_events == 0
+    assert not profile.experience.cells
