@@ -10,12 +10,13 @@ PS2 AutoPilot captures the active PCSX2 render, interprets game-specific visual 
 
 | Profile | Game | Current policy | Maturity |
 | --- | --- | --- | --- |
-| `madden2005` | Madden NFL 2005 | `Madden2005V24Profile` | production-candidate |
+| `madden2005` | Madden NFL 2005 | `Madden2005V32Profile` | production-candidate |
 | `jak_and_daxter` | Jak and Daxter: The Precursor Legacy | `JakAndDaxterV22Profile` | production-candidate |
-| `nfs_hot_pursuit_2` | Need for Speed: Hot Pursuit 2 | `NfsHotPursuit2V11Profile` | live-candidate |
+| `nfs_hot_pursuit_2` | Need for Speed: Hot Pursuit 2 | `NfsHotPursuit2V14Profile` | diagnostic |
+| `guitar_hero` | Guitar Hero (2005) | `GuitarHeroV11Profile` | diagnostic |
 | `generic_chaos` | Generic controller/capture smoke test | generic | diagnostic |
 
-Madden and Jak are deliberately isolated. Shared runtime plumbing is reused; football assumptions never leak into the platformer policy.
+All four game policies are deliberately isolated. Shared runtime plumbing is reused without leaking football, platforming, racing or rhythm-game assumptions across profiles.
 
 List the profiles available in your checkout:
 
@@ -23,7 +24,7 @@ List the profiles available in your checkout:
 ps2-autopilot --list-profiles
 ```
 
-Maturity applies to the **active registry-selected policy**, not the best result ever achieved by an older version. Madden V23 completed a seven-game unattended lifecycle soak; V24 changes special-teams ownership/possession semantics and therefore remains a production candidate until the active version repeats the required live acceptance.
+Maturity applies to the **active registry-selected policy**, not the best result ever achieved by an older version. Madden V23 completed a seven-game unattended lifecycle soak; later revisions changed special-teams ownership, gameplay reacquisition and presentation behavior, so V32 remains a production candidate until the active version repeats the required live acceptance.
 
 See `GAME_PROFILES.md` for the detailed maturity and validation boundaries.
 
@@ -75,8 +76,8 @@ PCSX2 render ------------> | frame capture         |
                               registered game profile
                          +-------------+-------------+
                          |                           |
-                    Madden V24                   Jak V22
-                 football state/policy      platformer state/policy
+                    Game-specific policies (four games)
+                 football / platforming / racing / rhythm
                          |                           |
                          +-------------+-------------+
                                        |
@@ -149,6 +150,7 @@ Static validation can run **before PCSX2 starts**:
 ps2-autopilot-doctor --config config\madden2005.yaml --config-only
 ps2-autopilot-doctor --config config\jak_and_daxter.yaml --config-only
 ps2-autopilot-doctor --config config\nfs_hot_pursuit_2.yaml --config-only
+ps2-autopilot-doctor --config config\guitar_hero.yaml --config-only
 ```
 
 Static preflight checks the registered profile, controller backend, supervisor configuration, and—when emulator relaunch is enabled—the configured launcher working directory and executable/PATH resolution.
@@ -159,6 +161,7 @@ After PCSX2 is running, use the full live doctor:
 ps2-autopilot-doctor --config config\madden2005.yaml
 ps2-autopilot-doctor --config config\jak_and_daxter.yaml
 ps2-autopilot-doctor --config config\nfs_hot_pursuit_2.yaml
+ps2-autopilot-doctor --config config\guitar_hero.yaml
 ```
 
 The full doctor adds Windows runtime, render-window discovery, frame capture, controller dependency and game-specific live probes.
@@ -197,7 +200,7 @@ run-jak24x7.cmd
 
 ### Need for Speed: Hot Pursuit 2
 
-Start PCSX2, load the game, and leave the game window visible. V11 uses normalized
+Start PCSX2, load the game, and leave the game window visible. The racing stack uses normalized
 frame geometry, so a 1920x1080 desktop is supported without a pixel calibration.
 
 Dedicated supervised wrapper:
@@ -206,10 +209,24 @@ Dedicated supervised wrapper:
 run-nfs24x7.cmd
 ```
 
-For the first V11 validation, watch one race start and confirm that the console says
-`nfs_policy_version: 11` in state telemetry before leaving it unattended. The policy
-now rejects car/wall-shaped road masks and restarts persistent moving-blind gameplay
-instead of chaining blind reverse maneuvers.
+For V14 validation, verify `nfs_policy_version: 14` in runtime state telemetry.
+Observe menu acknowledgement, race entry, driving, recovery and replay exit before
+starting an unattended run. The active policy remains diagnostic.
+
+### Guitar Hero (2005)
+
+Load Guitar Hero in PCSX2, leave the render window visible, and use the project's
+Easy-difficulty calibration configuration with the mapped virtual controller.
+
+```bat
+run-guitar-hero24x7.cmd
+```
+
+Verify `gh_policy_version: 11` in runtime state telemetry. Observe boot, Quick Play,
+setlist, difficulty, gameplay and results/failure return. Preserve presentation and
+check rolling loop timing against the configured 60 Hz (16.67 ms) budget. This is
+still a diagnostic profile, not an accepted unattended broadcast. See
+[Game Profiles](GAME_PROFILES.md#guitar-hero-2005--v11) for the validation checklist.
 
 `Ctrl+C` and `runtime/STOP24X7` are intentional clean stops.
 
@@ -217,7 +234,7 @@ The Python supervisor always owns AutoPilot process restart. PCSX2 launch/relaun
 
 ## Madden NFL 2005 status
 
-Madden has the strongest multi-game evidence in the repository, but the active V24 policy is deliberately marked production-candidate until its own live gates pass.
+Madden has the strongest multi-game evidence in the repository, but the active V32 policy is deliberately marked production-candidate until its own live gates pass.
 
 The inherited lifecycle includes:
 
@@ -233,7 +250,7 @@ The inherited lifecycle includes:
 - persistent session/unknown/failure evidence
 - semantic -> hard -> savestate -> supervisor PCSX2 recovery ownership
 
-V24 additionally makes special teams explicit:
+V24 introduced explicit special-teams ownership, retained in later policies:
 
 - kickoff, kick return, punt, punt return, field goal and extra-point intent
 - kicking-side vs returning-side controller ownership
@@ -407,6 +424,8 @@ src/ps2_autopilot/
   profiles/registry.py          active game registry + maturity
   profiles/madden2005_v*.py     versioned Madden policies
   profiles/jak_and_daxter*.py   versioned Jak policies
+  profiles/nfs_hot_pursuit_2*.py versioned NFS policies
+  profiles/guitar_hero*.py     versioned Guitar Hero policies
 ```
 
 ## Near-term roadmap
@@ -416,9 +435,11 @@ The remaining work is intentionally evidence-driven rather than version-number-d
 1. validate Jak XYZ/velocity/contact/progression semantics end-to-end on the active PCSX2 build
 2. populate real Geyser Rock graph/curriculum evidence and graduate the V22 skill engine through the V23 benchmark
 3. complete Jak 2-hour / 8-hour and repeated fresh-boot graduation runs
-4. run Madden V24 repeated-fresh-boot, real PCSX2-death, and clean overnight acceptance
-5. calibrate Madden spatial player/ball/team grouping, receiver choice, defensive timing, and V24 special teams from retained real footage
-6. expand to additional PS2 games only as independent registered profiles with their own acceptance boundaries
+4. run Madden V32 repeated-fresh-boot, real PCSX2-death, and clean overnight acceptance
+5. calibrate Madden spatial player/ball/team grouping, receiver choice, defensive timing, and special teams from retained real footage
+6. validate NFS V14 menu acknowledgement, race/recovery and replay lifecycle with retained footage and soak telemetry
+7. validate Guitar Hero V11 note timing, loop budget and repeated song lifecycle on real PCSX2 captures
+8. expand to additional PS2 games only as independent registered profiles with their own acceptance boundaries
 
 ## Legal / repository hygiene
 
