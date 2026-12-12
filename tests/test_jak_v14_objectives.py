@@ -1,5 +1,10 @@
 import json
 
+import numpy as np
+import pytest
+
+from ps2_autopilot.profiles.base import ProfileContext
+
 from ps2_autopilot.jak_benchmark import summarize
 from ps2_autopilot.jak_knowledge import JakProgression
 from ps2_autopilot.jak_objectives import GeyserObjective, GeyserRockPlanner, SparseWorldGraph
@@ -104,3 +109,46 @@ def test_benchmark_summarizes_objective_progress(tmp_path):
     assert report["max_geyser_orbs"] == 4
     assert report["max_completion_percent"] == 35
     assert report["objective_progress_events"] == 2
+
+
+@pytest.mark.parametrize("overrides", [
+    {"pine_available": False},
+    {"pine_verified": False},
+    {"pine_stale": True},
+    {"pine_schema_verified": False},
+    {"geyser_complete": "false"},
+    {"geyser_complete": "true"},
+    {"geyser_complete": 2},
+])
+def test_graduation_requires_explicit_trusted_completion(overrides):
+    semantic = {"pine_available": True, "pine_verified": True, "geyser_complete": True}
+    semantic.update(overrides)
+    assert planner().observe(JakProgression(4, 30, 7), semantic, 1.0).stage == GeyserObjective.RETURN_WARP
+
+
+@pytest.mark.parametrize("value", [True, 1])
+def test_verified_completion_flag_is_accepted(value):
+    semantic = {"pine_available": True, "pine_verified": True, "geyser_complete": value}
+    assert planner().observe(JakProgression(4, 30, 7), semantic, 1.0).stage == GeyserObjective.COMPLETE
+
+
+def test_schema_rejected_counts_do_not_override_visual_progress():
+    semantic = {
+        "pine_available": True, "pine_verified": True,
+        "pine_schema_verified": False, "power_cells": 4, "scout_flies": 7,
+    }
+    snap = planner().observe(JakProgression(1, 5, 2), semantic, 1.0)
+    assert snap.stage == GeyserObjective.SCOUT_FLIES
+    assert snap.progress_source == "ocr"
+    ctx = ProfileContext(np.zeros((32, 32, 3), dtype=np.uint8), 0.0, None, 1.0, semantic=semantic)
+    assert JakAndDaxterV14Profile._semantic_progress(ctx) == JakProgression()
+
+
+def test_backward_transition_does_not_credit_legacy_milestone():
+    profile = JakAndDaxterV14Profile({"ocr_enabled": False})
+    profile._record_objective_transition(GeyserObjective.CLIFF_CELL, GeyserObjective.FIRST_CELL)
+    assert profile.objective_stage_changes_seen == 1
+    assert profile.objective_verified_cliff_cell == 0
+    profile._record_objective_transition(GeyserObjective.CLIFF_CELL, GeyserObjective.RETURN_WARP)
+    assert profile.objective_stage_changes_seen == 2
+    assert profile.objective_verified_cliff_cell == 1

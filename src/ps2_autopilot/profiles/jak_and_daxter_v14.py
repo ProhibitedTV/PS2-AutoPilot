@@ -48,6 +48,7 @@ class JakAndDaxterV14Profile(JakAndDaxterV13Profile):
             semantic.get("pine_verified")
             and semantic.get("pine_available")
             and not semantic.get("pine_stale")
+            and semantic.get("pine_schema_verified", True)
         )
         if not trusted:
             return JakProgression()
@@ -73,6 +74,11 @@ class JakAndDaxterV14Profile(JakAndDaxterV13Profile):
         if old == new:
             return
         self.objective_stage_changes_seen += 1
+        # Legacy milestone counters are forward-transition inferences only;
+        # a reset/backward stage change is not evidence of completion.
+        stages = tuple(GeyserObjective)
+        if stages.index(new) <= stages.index(old):
+            return
         if old == GeyserObjective.FIRST_CELL:
             self.objective_verified_first_cell += 1
         elif old == GeyserObjective.SCOUT_FLIES:
