@@ -139,3 +139,20 @@ def test_jak_progress_breaks_cycle_and_relocation_respects_cooldown(tmp_path):
     p._refresh_mobility_stall(_ctx(10.8, x=0.1))
     assert p.spatial_route.period == 0
     assert not p._spatial_route_due(_ctx(10.8))
+
+
+def test_overdue_cycle_dispatches_existing_relocation_macro(tmp_path, monkeypatch):
+    p = _profile(tmp_path)
+    p.objective = PlannerSnapshot(replan_due=True)
+    ctx = _feed_cycle(p)
+    calls = []
+    controller = object()
+    monkeypatch.setattr(p, "_service_navigation_commit", lambda c, t: calls.append((c, t)) or "relocate")
+    assert p._start_mobility_probe(controller, ctx) == "relocate"
+    assert calls == [(controller, ctx)]
+    assert p.navigation_commit_active
+    assert p.navigation_commit_reason == "spatial-route-cycle"
+    assert p.v22_spatial_route_relocations == 1
+    assert p.next_stagnation_macro_at > ctx.now
+    assert p.spatial_route.period == 0
+    assert not p.atomic_skills.is_active
