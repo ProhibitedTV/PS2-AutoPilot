@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import pytest
 
 from ps2_autopilot.controllers.base import Controller
 from ps2_autopilot.guitar_hero_vision_v11 import GuitarHeroVisionV11
@@ -225,3 +226,45 @@ def test_reacquisition_cache_preserves_uncached_observations():
         assert cached.note_gaps == reference.note_gaps
         assert cached.lock_support == reference.lock_support
         assert cached.layout_locked == reference.layout_locked
+
+
+def test_note_velocity_after_single_missing_frame_matches_continuous_motion():
+    continuous = GuitarHeroVisionV11(_cfg(approach_missing_grace_frames=1))
+    dropout = GuitarHeroVisionV11(_cfg(approach_missing_grace_frames=1))
+
+    continuous._update_lane(0, 0.060)
+    continuous._update_lane(0, 0.050)
+    expected = continuous._update_lane(0, 0.040)
+
+    dropout._update_lane(0, 0.060)
+    assert dropout._update_lane(0, None)[0] is False
+    observed = dropout._update_lane(0, 0.040)
+
+    assert expected[0] and observed[0]
+    assert observed[1] == pytest.approx(expected[1])
+    assert observed[2] == pytest.approx(expected[2])
+    assert observed[2] < 0.040  # No early trigger from inflated velocity.
+
+
+def test_note_velocity_clears_after_missing_grace_and_new_note_backtrack():
+    vision = GuitarHeroVisionV11(_cfg(approach_missing_grace_frames=1))
+    vision._update_lane(0, 0.060)
+    vision._update_lane(0, None)
+    vision._update_lane(0, None)
+    assert vision._update_lane(0, 0.040) == (False, 0.0, vision.note_trigger_gap)
+    assert vision._update_lane(0, 0.030)[0]
+    assert vision._update_lane(0, 0.090) == (False, 0.0, vision.note_trigger_gap)
+    # Other lanes never inherit a prior note's velocity.
+    assert vision._update_lane(1, 0.030) == (False, 0.0, vision.note_trigger_gap)
+
+
+def test_temporal_reset_reseeds_frame_indices_and_note_history():
+    vision = GuitarHeroVisionV11(_cfg())
+    vision._update_lane(0, 0.060)
+    vision._update_lane(0, 0.040)
+    vision._reset_temporal()
+
+    assert vision._update_lane(0, 0.030) == (False, 0.0, vision.note_trigger_gap)
+    confirmed, velocity, _ = vision._update_lane(0, 0.020)
+    assert confirmed
+    assert velocity == pytest.approx(0.010)
