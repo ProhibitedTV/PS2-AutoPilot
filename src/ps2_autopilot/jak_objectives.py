@@ -261,6 +261,22 @@ class GeyserRockPlanner:
 
     def observe(self, visual: JakProgression, semantic: dict[str, Any], now: float) -> PlannerSnapshot:
         counts, source = self._merge_counts(visual, semantic)
+        # A hidden HUD or temporary PINE dropout is missing evidence, not a
+        # reset to zero. Carry the last observed value independently per field;
+        # actual observed decreases still replace the cached value.
+        if source == "unknown" and any(
+            value is not None for value in (
+                self.last_counts.power_cells,
+                self.last_counts.precursor_orbs,
+                self.last_counts.scout_flies,
+            )
+        ):
+            source = "cached"
+        counts = JakProgression(
+            power_cells=counts.power_cells if counts.power_cells is not None else self.last_counts.power_cells,
+            precursor_orbs=counts.precursor_orbs if counts.precursor_orbs is not None else self.last_counts.precursor_orbs,
+            scout_flies=counts.scout_flies if counts.scout_flies is not None else self.last_counts.scout_flies,
+        )
         self._initialize_baseline(counts)
         cells = self._nonnegative_delta(counts.power_cells, self.baseline.power_cells)
         orbs = self._nonnegative_delta(counts.precursor_orbs, self.baseline.precursor_orbs)
