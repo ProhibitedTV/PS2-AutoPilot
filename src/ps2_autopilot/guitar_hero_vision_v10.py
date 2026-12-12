@@ -33,6 +33,7 @@ class GuitarHeroVisionV10(GuitarHeroVisionV8):
         )
 
         self._gap_history = [deque(maxlen=self.approach_history_frames) for _ in range(5)]
+        self._lane_frame = [0] * 5
         self._missing_frames = [0] * 5
         self.approach_confirmed = [False] * 5
         self.note_velocities = [0.0] * 5
@@ -42,6 +43,7 @@ class GuitarHeroVisionV10(GuitarHeroVisionV8):
     def _reset_temporal(self) -> None:
         for history in self._gap_history:
             history.clear()
+        self._lane_frame = [0] * 5
         self._missing_frames = [0] * 5
         self.approach_confirmed = [False] * 5
         self.note_velocities = [0.0] * 5
@@ -49,6 +51,8 @@ class GuitarHeroVisionV10(GuitarHeroVisionV8):
 
     def _update_lane(self, lane: int, gap: float | None) -> tuple[bool, float, float]:
         history = self._gap_history[lane]
+        self._lane_frame[lane] += 1
+        frame_index = self._lane_frame[lane]
         if gap is None:
             self._missing_frames[lane] += 1
             if self._missing_frames[lane] > self.approach_missing_grace_frames:
@@ -57,17 +61,25 @@ class GuitarHeroVisionV10(GuitarHeroVisionV8):
 
         self._missing_frames[lane] = 0
         gap = float(gap)
-        if history and gap > history[-1] + self.approach_backtrack_tolerance:
+        if history and gap > history[-1][0] + self.approach_backtrack_tolerance:
             history.clear()
-        history.append(gap)
+        history.append((gap, frame_index))
 
         if len(history) < 2:
             return False, 0.0, self.note_trigger_gap
 
-        deltas = [history[index - 1] - history[index] for index in range(1, len(history))]
-        positive = [delta for delta in deltas if delta > 0.0]
+        samples = list(history)
+        deltas = [previous[0] - current[0] for previous, current in zip(samples, samples[1:])]
+        # A temporarily missing contour is not a zero-time observation. Divide
+        # displacement by the number of observed frame intervals it spans, so
+        # timing lead is not exaggerated on the first frame after a dropout.
+        positive = [
+            delta / (current[1] - previous[1])
+            for previous, current, delta in zip(samples, samples[1:], deltas)
+            if delta > 0.0
+        ]
         velocity = sum(positive) / len(positive) if positive else 0.0
-        cumulative = history[0] - history[-1]
+        cumulative = history[0][0] - history[-1][0]
         confirmed = (
             cumulative >= self.approach_min_delta
             and velocity >= self.approach_min_delta * 0.5
