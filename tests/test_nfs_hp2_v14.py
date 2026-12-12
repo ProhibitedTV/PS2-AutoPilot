@@ -259,3 +259,68 @@ def test_launch_guard_clears_previous_race_stall_timer():
     assert profile.low_motion_since is None
     assert profile.stall_evidence_resets == 1
     assert profile.stall_recoveries == 0
+
+
+@pytest.mark.parametrize("direction", [-1.0, 1.0])
+def test_every_corner_steering_output_respects_cap_without_losing_braking(direction):
+    profile = NfsHotPursuit2V14Profile(
+        {
+            "launch_guard_seconds": 1.0,
+            "racing_max_steer": 0.62,
+            "steering_smoothing": 0.0,
+            "corner_brake_threshold": 0.86,
+        }
+    )
+    controller = FakeController()
+    profile.phase = NfsPhase.RACING
+    profile.phase_since = 0.0
+    profile.road = RoadObservation(
+        0.9, direction * 0.9, direction * 0.6, 0.55, 0.35, 0.4
+    )
+
+    profile._drive(controller, _ctx(now=10.0, motion=0.03))
+
+    outputs = [event[1] for event in controller.events if event[0] == "left_stick"]
+    assert outputs
+    assert all(abs(value) <= 0.62 for value in outputs)
+    assert outputs[-1] == pytest.approx(direction * 0.62)
+    assert profile.turn_demand >= profile.corner_brake_threshold
+    assert ("release", profile.accelerate_action) in controller.events
+    assert any(event[:2] == ("tap", profile.brake_action) for event in controller.events)
+
+
+@pytest.mark.parametrize("layer", ["hazard", "shortcut"])
+def test_layered_racing_bias_never_sends_uncapped_stick(layer, monkeypatch):
+    profile = NfsHotPursuit2V14Profile(
+        {
+            "launch_guard_seconds": 1.0,
+            "racing_max_steer": 0.40,
+            "steering_smoothing": 0.0,
+            "hazard_steer_blend": 1.0,
+            "shortcut_strength": 0.90,
+            "shortcut_blend": 1.0,
+        }
+    )
+    controller = FakeController()
+    profile.phase = NfsPhase.RACING
+    profile.phase_since = 0.0
+    profile.road = RoadObservation(0.9, 0.0, 0.0, 0.55, 0.35, 0.4)
+    if layer == "hazard":
+        monkeypatch.setattr(profile, "_hazard_bias", lambda now: (1.0, 0.9, "roadblock"))
+    else:
+        monkeypatch.setattr(profile, "_hazard_bias", lambda now: (0.0, 0.0, None))
+        monkeypatch.setattr(profile, "_shortcut_active", lambda now: True)
+        profile.shortcut_bias = 1.0
+
+    profile._drive(controller, _ctx(now=10.0, motion=0.03))
+
+    outputs = [event[1] for event in controller.events if event[0] == "left_stick"]
+    assert len(outputs) >= 3
+    assert all(abs(value) <= 0.40 for value in outputs)
+    assert outputs[-1] == pytest.approx(0.40)
+    assert profile.last_steer == pytest.approx(0.40)
+    if layer == "hazard":
+        assert profile.hazard_avoid_ticks == 1
+        assert ("release", profile.accelerate_action) in controller.events
+    else:
+        assert profile.shortcut_ticks == 1

@@ -307,7 +307,7 @@ class NfsHotPursuit2V5Profile(NfsHotPursuit2V4Profile):
             self.max_steer,
         )
         self.last_steer = steer
-        controller.set_left_stick(steer, 0.0)
+        self._send_racing_steer(controller, steer)
         self.shortcut_ticks += 1
         return f"{action} shortcut={self.shortcut_label or 'directional'} steer={steer:+.2f}"
 

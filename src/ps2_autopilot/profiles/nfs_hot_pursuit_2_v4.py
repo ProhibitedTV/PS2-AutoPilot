@@ -417,7 +417,7 @@ class NfsHotPursuit2V4Profile(NfsHotPursuit2V3Profile):
             self.max_steer,
         )
         self.last_steer = steer
-        controller.set_left_stick(steer, 0.0)
+        self._send_racing_steer(controller, steer)
         self.hazard_avoid_ticks += 1
 
         proximity = self.hazard.proximity if source == "vision" else 1.0
