@@ -3,6 +3,7 @@ from __future__ import annotations
 from ps2_autopilot.controllers.base import Controller
 from ps2_autopilot.jak_skill_engine import ActiveSkill
 from ps2_autopilot.jak_objectives import GeyserObjective
+from ps2_autopilot.spatial_progress import SpatialProgressMonitor
 
 from .base import ProfileContext
 from .jak_and_daxter_v15 import VisualGoal
@@ -46,6 +47,12 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.v22_last_water_escape_direction = 0.0
         self.v22_semantic_shortfall_rejections = 0
         self.v22_platform_failure_learning_events = 0
+        self.spatial_progress = SpatialProgressMonitor(
+            radius=self.learning_position_validation_min,
+            max_gap_seconds=1.0,
+        )
+        self._spatial_watchdog_serviced = False
+        self.v22_spatial_mobility_probes = 0
 
     def _completed_scout_target(self, goal: VisualGoal) -> bool:
         flies = self.objective.flies_delta
@@ -162,7 +169,55 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         super()._start_ledge_jump(controller, ctx)
         return self._service_atomic_skill(controller, ctx)
 
+    def _refresh_mobility_stall(self, ctx: ProfileContext) -> None:
+        self._spatial_watchdog_serviced = True
+        if (
+            not self._mobility_safe()
+            or self._visual_goal_actionable()
+            or self.atomic_skills.is_active
+            or self.navigation_commit_active
+            or self.mobility_active
+            or ctx.now < self.shore_exit_commit_until
+        ):
+            self.spatial_progress.reset()
+            self.mobility_low_motion_since = None
+            return
+
+        grounded = self._semantic_grounded(ctx)
+        if grounded is False:
+            self.spatial_progress.reset()
+            self.mobility_low_motion_since = None
+            return
+        position = (
+            self._raw_position(ctx)
+            if self.learning_position_validated and grounded is True
+            else None
+        )
+        if position is None:
+            # Never combine an old spatial timer with new optical evidence.
+            if self.spatial_progress.anchor is not None:
+                self.mobility_low_motion_since = None
+            self.spatial_progress.reset()
+            super()._refresh_mobility_stall(ctx)
+            return
+
+        self.mobility_low_motion_since = self.spatial_progress.observe(position, ctx.now)
+
+    def tick(self, controller: Controller, ctx: ProfileContext) -> str:
+        self._spatial_watchdog_serviced = False
+        action = super().tick(controller, ctx)
+        if not self._spatial_watchdog_serviced:
+            # Menus, presentation, special modes and other exclusive owners
+            # bypass the on-foot mobility monitor. Do not count that time.
+            self.spatial_progress.reset()
+            self.mobility_low_motion_since = None
+        return action
+
     def _start_mobility_probe(self, controller: Controller, ctx: ProfileContext) -> str:
+        if self.spatial_progress.anchor is not None:
+            self.v22_spatial_mobility_probes += 1
+        self.spatial_progress.reset()
+        self.mobility_low_motion_since = None
         super()._start_mobility_probe(controller, ctx)
         return self._service_atomic_skill(controller, ctx)
 
@@ -219,6 +274,8 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             {
                 "jak_skill_semantic_shortfall_rejections_v22": self.v22_semantic_shortfall_rejections,
                 "jak_learning_platform_failure_events_v22": self.v22_platform_failure_learning_events,
+                "jak_spatial_mobility_probes_v22": self.v22_spatial_mobility_probes,
+                "jak_spatial_watchdog_active_v22": self.spatial_progress.anchor is not None,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
                 "jak_learning_last_water_escape_direction_v22": (
