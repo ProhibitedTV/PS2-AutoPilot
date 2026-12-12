@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .guitar_hero_vision import LANE_NAMES
+from .guitar_hero_vision import LANE_NAMES, GuitarHeroObservation
 from .guitar_hero_vision_v10 import GuitarHeroVisionV10
 
 
@@ -35,6 +35,29 @@ class GuitarHeroVisionV11(GuitarHeroVisionV10):
         self.full_layout_frames = 0
         self.menu_score_frames_skipped = 0
         self._fast_layout_used = False
+        self._candidate_cache: dict[
+            int, tuple[np.ndarray, list[tuple[float, float, float, float]]]
+        ] | None = None
+
+    def analyze(self, frame: np.ndarray) -> GuitarHeroObservation:
+        # Full layout search and old-lock validation both ask for the same
+        # five receptor contours. Reuse them only within this observation.
+        self._candidate_cache = {}
+        try:
+            return super().analyze(frame)
+        finally:
+            self._candidate_cache = None
+
+    def _lane_candidates(self, mask: np.ndarray):
+        cache = self._candidate_cache
+        if cache is None:
+            return super()._lane_candidates(mask)
+        key = id(mask)
+        if key not in cache:
+            # Keep the original mask alive until the observation ends, so
+            # object identity cannot be recycled for another lane.
+            cache[key] = (mask, super()._lane_candidates(mask))
+        return cache[key][1]
 
     def _locked_pixel_support(self, masks: dict[str, np.ndarray]) -> int:
         centers = self._locked_centers
