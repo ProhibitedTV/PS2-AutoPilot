@@ -7,7 +7,11 @@ from typing import Callable
 
 from .config import AppConfig
 from .profiles.registry import get_profile_spec
-from .supervisor import SupervisorConfig
+from .supervisor import (
+    SupervisorConfig,
+    resolve_emulator_cwd,
+    resolve_emulator_executable,
+)
 
 
 @dataclass(frozen=True)
@@ -15,42 +19,6 @@ class PreflightFinding:
     ok: bool
     label: str
     detail: str = ""
-
-
-def _resolve_cwd(project_root: Path, value: str | None) -> Path | None:
-    if not value:
-        return None
-    path = Path(value).expanduser()
-    if not path.is_absolute():
-        path = project_root / path
-    return path
-
-
-def _resolve_executable(
-    executable: str,
-    *,
-    project_root: Path,
-    cwd: Path | None,
-    which: Callable[[str], str | None],
-) -> Path | None:
-    raw = Path(executable).expanduser()
-
-    if raw.is_absolute():
-        return raw if raw.is_file() else None
-
-    # Explicit relative paths belong to the configured launch cwd (or project
-    # root when no cwd is supplied). Bare command names may be discovered on PATH.
-    if raw.parent != Path("."):
-        candidate = (cwd or project_root) / raw
-        return candidate if candidate.is_file() else None
-
-    discovered = which(executable)
-    if discovered:
-        path = Path(discovered)
-        return path if path.is_file() else path
-
-    candidate = (cwd or project_root) / raw
-    return candidate if candidate.is_file() else None
 
 
 def validate_static_config(
@@ -114,10 +82,10 @@ def validate_static_config(
         )
         return tuple(findings)
 
-    cwd = _resolve_cwd(root, emulator.cwd)
-    if cwd is None:
+    cwd = resolve_emulator_cwd(root, emulator.cwd)
+    if not emulator.cwd:
         findings.append(
-            PreflightFinding(True, "supervisor emulator cwd", "project root")
+            PreflightFinding(cwd.is_dir(), "supervisor emulator cwd", str(cwd))
         )
     else:
         findings.append(
@@ -129,9 +97,8 @@ def validate_static_config(
         )
 
     executable = emulator.command[0]
-    resolved = _resolve_executable(
+    resolved = resolve_emulator_executable(
         executable,
-        project_root=root,
         cwd=cwd,
         which=which,
     )
