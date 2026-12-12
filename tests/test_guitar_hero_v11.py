@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
@@ -268,3 +270,47 @@ def test_temporal_reset_reseeds_frame_indices_and_note_history():
     confirmed, velocity, _ = vision._update_lane(0, 0.020)
     assert confirmed
     assert velocity == pytest.approx(0.010)
+
+
+def test_repeat_note_gap_inside_cooldown_rearms_for_next_arrival():
+    profile = GuitarHeroV11Profile(_cfg(rearm_seconds=0.025, tap_hold_seconds=0.040))
+    controller = FakeController()
+    blank = replace(
+        profile.vision.analyze(_highway()),
+        hit_strengths=(0.0,) * 5,
+        sustains=(False,) * 5,
+    )
+    note = replace(blank, hit_strengths=(1.0, 0.0, 0.0, 0.0, 0.0))
+
+    profile._play_tick(controller, note, 10.0)
+    profile._play_tick(controller, blank, 10.016)
+    profile._play_tick(controller, note, 10.020)
+    assert profile.notes_attempted == 1  # Cooldown remains enforced.
+    profile._play_tick(controller, note, 10.033)
+    assert profile.notes_attempted == 2
+    profile._play_tick(controller, note, 10.066)
+    assert profile.notes_attempted == 2  # No repeat without a new gap.
+    assert [event for event in controller.events if event[:2] == ("hold", "l2")] == [
+        ("hold", "l2"),
+        ("hold", "l2"),
+    ]
+
+
+def test_rearmed_lane_does_not_retrigger_other_lane_in_chord():
+    profile = GuitarHeroV11Profile(_cfg(rearm_seconds=0.025))
+    controller = FakeController()
+    blank = replace(
+        profile.vision.analyze(_highway()),
+        hit_strengths=(0.0,) * 5,
+        sustains=(False,) * 5,
+    )
+    chord = replace(blank, hit_strengths=(1.0, 1.0, 0.0, 0.0, 0.0))
+    red_only = replace(blank, hit_strengths=(0.0, 1.0, 0.0, 0.0, 0.0))
+
+    profile._play_tick(controller, chord, 10.0)
+    profile._play_tick(controller, red_only, 10.016)
+    profile._play_tick(controller, chord, 10.033)
+    assert profile.notes_attempted == 3
+    assert profile.chords_attempted == 1
+    assert sum(event[:2] == ("hold", "l2") for event in controller.events) == 2
+    assert sum(event[:2] == ("hold", "l1") for event in controller.events) == 1
