@@ -32,6 +32,7 @@ class NfsHotPursuit2V14Profile(NfsHotPursuit2V13Profile):
         self.menu_bootstrap_interlock_events = 0
         self._menu_bootstrap_interlock_active = False
         self.steering_prediction_resets = 0
+        self.stall_evidence_resets = 0
 
     def _update_prediction(self, ctx: ProfileContext) -> None:
         # The inherited predictor clamps elapsed time to 0.5 seconds. After a
@@ -45,6 +46,19 @@ class NfsHotPursuit2V14Profile(NfsHotPursuit2V13Profile):
                 self.curvature_rate = 0.0
                 self.steering_prediction_resets += 1
         super()._update_prediction(ctx)
+
+    def _drive(self, controller: Controller, ctx: ProfileContext) -> str:
+        # V11 can bypass V3's low-motion timer during launch or moving-blind
+        # driving. An old low-motion sample must not survive those paths.
+        phase_age = max(0.0, ctx.now - self.phase_since)
+        if self.low_motion_since is not None and (
+            phase_age <= self.launch_guard_seconds
+            or self.road.confidence < self.drive_confidence
+            or ctx.motion >= self.stall_motion_threshold
+        ):
+            self.low_motion_since = None
+            self.stall_evidence_resets += 1
+        return super()._drive(controller, ctx)
 
     def _bootstrap_tick(self, controller: Controller, ctx: ProfileContext) -> str:
         pending_action = self.pending_menu_action
@@ -74,6 +88,7 @@ class NfsHotPursuit2V14Profile(NfsHotPursuit2V13Profile):
             {
                 "nfs_policy_version": 14,
                 "nfs_steering_prediction_resets": self.steering_prediction_resets,
+                "nfs_stall_evidence_resets": self.stall_evidence_resets,
                 "nfs_menu_bootstrap_interlock_active": self._menu_bootstrap_interlock_active,
                 "nfs_menu_bootstrap_interlock_ticks": self.menu_bootstrap_interlock_ticks,
                 "nfs_menu_bootstrap_interlock_events": self.menu_bootstrap_interlock_events,
