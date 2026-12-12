@@ -31,6 +31,20 @@ class NfsHotPursuit2V14Profile(NfsHotPursuit2V13Profile):
         self.menu_bootstrap_interlock_ticks = 0
         self.menu_bootstrap_interlock_events = 0
         self._menu_bootstrap_interlock_active = False
+        self.steering_prediction_resets = 0
+
+    def _update_prediction(self, ctx: ProfileContext) -> None:
+        # The inherited predictor clamps elapsed time to 0.5 seconds. After a
+        # longer capture gap or menu transition, that can turn unrelated road
+        # samples into an exaggerated derivative. Re-seed from current geometry.
+        if self.last_prediction_at > -1e8:
+            elapsed = ctx.now - self.last_prediction_at
+            if elapsed <= 0.0 or elapsed > 0.5:
+                self.last_prediction_at = -1e9
+                self.center_rate = 0.0
+                self.curvature_rate = 0.0
+                self.steering_prediction_resets += 1
+        super()._update_prediction(ctx)
 
     def _bootstrap_tick(self, controller: Controller, ctx: ProfileContext) -> str:
         pending_action = self.pending_menu_action
@@ -59,6 +73,7 @@ class NfsHotPursuit2V14Profile(NfsHotPursuit2V13Profile):
         state.update(
             {
                 "nfs_policy_version": 14,
+                "nfs_steering_prediction_resets": self.steering_prediction_resets,
                 "nfs_menu_bootstrap_interlock_active": self._menu_bootstrap_interlock_active,
                 "nfs_menu_bootstrap_interlock_ticks": self.menu_bootstrap_interlock_ticks,
                 "nfs_menu_bootstrap_interlock_events": self.menu_bootstrap_interlock_events,
