@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import struct
 
+import pytest
+
 from ps2_autopilot.jak1_semantic import Jak1GoalResolver, ORIGINAL_SYM_TO_STRING_OFFSET
 from ps2_autopilot.pcsx2_pine_config import enable_pine_config, read_pine_config
 
@@ -167,3 +169,114 @@ def test_enable_pine_config_adds_missing_keys_to_emucore(tmp_path):
     state = read_pine_config(ini)
     assert state.enabled is True
     assert state.port == 28011
+
+
+def _contact_session(monkeypatch):
+    from ps2_autopilot import jak_contact_probe as probe
+
+    mem = _retail_like_memory()
+    moving_type = 0x00500404
+    root = 0x00410004
+    mem.write32(root - 4, moving_type)
+    mem.write32(moving_type + 4, 0x00500104)
+    mem.write32(root + probe.CSHAPE_MOVING_STATUS_OFFSET, probe.CSHAPE_ONGROUND)
+    slot = 0x00200004 - 32768 + 6 * 8
+    mem.write32(slot, moving_type)
+    mem.write32(slot + ORIGINAL_SYM_TO_STRING_OFFSET, 0x00310404)
+    mem.write_goal_string(0x00310404, "collide-shape-moving")
+    mem.title = lambda: "Jak and Daxter"
+    mem.game_id = lambda: "TEST"
+    mem.uuid = lambda: "ABCD"
+    mem.status = lambda: "running"
+    created = []
+
+    def factory(client):
+        resolver = Jak1GoalResolver(client, scan_start=0x001F0000, scan_batch=4096)
+        created.append(resolver)
+        return resolver
+
+    monkeypatch.setattr(probe, "Jak1GoalResolver", factory)
+    return probe.JakContactSession(mem), mem, created
+
+
+def _contact_sample(session, mem):
+    return session.sample(mem, expected_game_id="TEST", expected_crc="ABCD")
+
+
+def test_contact_session_reuses_discovery_but_refreshes_target_and_game_info(monkeypatch):
+    session, mem, created = _contact_session(monkeypatch)
+    cold = _contact_sample(session, mem)
+    assert cold["pine_contact_cache_warm"] is False
+    assert cold["jak_x"] == 1.0
+    target, root, info = 0x00430004, 0x00440004, 0x00450004
+    mem.write32(target - 4, 0x00500204)
+    mem.write32(target + 128, root)
+    mem.write32(root - 4, 0x00500404)
+    mem.write_f32(root + 16, 16384.0)
+    mem.write32(root + 0x110, 0)
+    mem.write32(info - 4, 0x00500304)
+    mem.write_f32(info + 92, 3.0)
+    symbols = created[0].symbols
+    mem.write32(symbols["*target*"].address, target)
+    mem.write32(symbols["*game-info*"].address, info)
+    warm = _contact_sample(session, mem)
+    assert len(created) == 1
+    assert warm["pine_contact_cache_warm"] is True
+    assert warm["pine_contact_read_ms"] >= 0
+    assert warm["jak_x"] == 4.0
+    assert warm["power_cells"] == 3
+    assert warm["jak_grounded"] is False
+    assert warm["pine_target_root_ptr"] == warm["pine_contact_root_ptr"]
+
+
+@pytest.mark.parametrize("change", ["anchor", "symbol-name", "identity", "paused", "ancestry"])
+def test_contact_session_invalidates_cache_after_failed_validation(monkeypatch, change):
+    from ps2_autopilot.jak_contact_probe import JakContactProbeError
+    from ps2_autopilot.jak1_semantic import Jak1SemanticError
+
+    session, mem, created = _contact_session(monkeypatch)
+    _contact_sample(session, mem)
+    if change == "anchor":
+        mem.write32(created[0].s7, 0)
+    elif change == "symbol-name":
+        sym = created[0].symbols["*target*"]
+        mem.write_goal_string(mem.read32(sym.address + ORIGINAL_SYM_TO_STRING_OFFSET), "other")
+    elif change == "identity":
+        mem.uuid = lambda: "OTHER"
+    elif change == "paused":
+        mem.status = lambda: "paused"
+    else:
+        mem.write32(0x00500404 + 4, 0x00500104)
+        # Root remains valid trsqv but no longer descends from moving type.
+        mem.write32(0x00410004 - 4, 0x00500104)
+    with pytest.raises((JakContactProbeError, Jak1SemanticError)):
+        _contact_sample(session, mem)
+    assert session.resolver is None
+
+
+def test_contact_session_rejects_identity_change_during_read(monkeypatch):
+    from ps2_autopilot.jak_contact_probe import JakContactProbeError
+
+    session, mem, created = _contact_session(monkeypatch)
+    _contact_sample(session, mem)
+    values = iter(["ABCD", "OTHER"])
+    mem.uuid = lambda: next(values)
+    with pytest.raises(JakContactProbeError, match="changed during read"):
+        _contact_sample(session, mem)
+    assert session.resolver is None
+
+
+def test_contact_session_rejects_slot_mutation_during_read(monkeypatch):
+    from ps2_autopilot.jak_contact_probe import JakContactProbeError
+
+    session, mem, created = _contact_session(monkeypatch)
+    _contact_sample(session, mem)
+    original = created[0].snapshot
+    def snapshot():
+        result = original()
+        mem.write32(created[0].symbols["*target*"].address, 0x00430004)
+        return result
+    monkeypatch.setattr(created[0], "snapshot", snapshot)
+    with pytest.raises(JakContactProbeError, match="live GOAL symbol changed"):
+        _contact_sample(session, mem)
+    assert session.resolver is None
