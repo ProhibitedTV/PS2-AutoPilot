@@ -65,6 +65,8 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.v22_spatial_route_relocations = 0
         self.world_graph_area = str(cfg.get("world_graph_area") or "").strip()
         self.world_graph: SpatialWorldGraph | None = None
+        self.world_graph_advisory_route: tuple[str, ...] | None = None
+        self.world_graph_next_plan_at = 0.0
 
     def _completed_scout_target(self, goal: VisualGoal) -> bool:
         flies = self.objective.flies_delta
@@ -197,6 +199,8 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             return
         scope = f"{game_id}:{crc}:jak1-goal-symbols-v1:{self.world_graph_area}"
         if self.world_graph is None or self.world_graph.scope != scope:
+            self.world_graph_advisory_route = None
+            self.world_graph_next_plan_at = 0.0
             if self.world_graph is not None:
                 self.world_graph.maybe_save(ctx.now, force=True)
             digest = hashlib.blake2s(scope.encode("utf-8"), digest_size=8).hexdigest()
@@ -206,8 +210,33 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 max_step=self.learning_position_validation_max,
             )
         self.world_graph.observe(position, ctx.now)
+        self._refresh_world_graph_advice(ctx)
+
+    def _refresh_world_graph_advice(self, ctx: ProfileContext) -> None:
+        graph = self.world_graph
+        start = graph.previous_cell if graph else None
+        if (
+            start is None
+            or not self.objective.replan_due
+            or self.objective.stage in {GeyserObjective.RETURN_WARP, GeyserObjective.COMPLETE}
+        ):
+            self.world_graph_advisory_route = None
+            return
+        if self.world_graph_advisory_route and self.world_graph_advisory_route[0] != start:
+            self.world_graph_advisory_route = None
+        if ctx.now < self.world_graph_next_plan_at:
+            return
+        self.world_graph_next_plan_at = ctx.now + 5.0
+        # The experience table can be joined only when the grids are identical.
+        blocked = frozenset(
+            key for key in graph.nodes
+            if graph.cell_size == self.experience.bucket_size
+            and self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
+        )
+        self.world_graph_advisory_route = graph.exploration_route(start, blocked=blocked)
 
     def _reset_world_graph_continuity(self) -> None:
+        self.world_graph_advisory_route = None
         if self.world_graph is not None:
             self.world_graph.reset_continuity()
 
@@ -368,6 +397,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 "jak_world_graph_scope": self.world_graph.scope if self.world_graph else None,
                 "jak_world_graph_nodes": len(self.world_graph.nodes) if self.world_graph else 0,
                 "jak_world_graph_observed_edges": len(self.world_graph.edges) if self.world_graph else 0,
+                "jak_world_graph_advisory_route": list(self.world_graph_advisory_route or ()),
                 "jak_spatial_watchdog_active_v22": self.spatial_progress.anchor is not None,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
