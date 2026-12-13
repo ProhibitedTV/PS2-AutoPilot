@@ -335,3 +335,22 @@ independent emergency stop and keep competing input sources disabled.
 Native validation requires real PCSX2/PINE and virtual gamepad, a reviewed
 flat scene, measured contact-read latency, and retained video/command evidence.
 Fake-clock/controller tests do not establish native arrival.
+
+
+### Warm contact sampling and timing evidence
+
+The contact CLI now reuses a resolver session across samples. Each sample
+revalidates the cached GOAL anchor and symbol names, refreshes live symbol
+values, checks identity/status before and after reading, verifies contact
+ancestry and requires matching semantic/contact root pointers and stable
+symbol slots. A failed read discards the resolver cache. This avoids repeated
+full symbol discovery while not reusing old target/game-info values.
+`pine_contact_cache_warm` and `pine_contact_read_ms` distinguish cold and
+warm read costs. These are actual measured read durations on the executing
+host, not a guarantee of meeting the 150 ms lab budget.
+
+Use `jak_waypoint_lab.make_observer` for a supervised single-context sampler.
+Warm and time the contact probe before attempting movement; stop on any
+rejected observation during execution. The existing one-shot sample function
+remains available. No runtime policy changes or native measurements are
+claimed by the implementation; multi-read PINE snapshots are not atomic.
