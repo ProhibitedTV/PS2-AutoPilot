@@ -113,3 +113,7 @@ Before calling Jak soak-tested rather than production-candidate, the project sti
 - repeated fresh-boot graduation runs without human input.
 
 Until those gates pass, “production-candidate” is the intentional maturity label.
+
+## Experimental observed world graph
+
+For a supervised, single-area calibration run, add `world_graph_area: geyser_rock` under the Jak profile configuration. Leave it unset for normal unattended runs until a reliable runtime level identity is available. Stop or disable recording before leaving the named coordinate space. The graph records only ordinary grounded exploration with movement-validated, fresh, schema-verified PINE XYZ and game ID/CRC. Nodes are position buckets; directed edges are observed transitions, not certified routes. Gaps, menu/skill ownership and large discontinuities break continuity. A build/area-scoped `jak_world_*.json` beside the experience memory is periodically saved atomically. Telemetry reports the scope and node/edge counts. The graph is bounded and does not steer the controller or replace the trace-calibrated Geyser route manifest. No named landmark coordinates are prepopulated.
