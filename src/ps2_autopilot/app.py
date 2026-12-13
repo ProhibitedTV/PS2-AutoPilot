@@ -10,7 +10,7 @@ from .config import AppConfig
 from .controllers.keyboard import KeyboardController
 from .controllers.virtual_gamepad import VirtualGamepadController
 from .loop_health import RollingLoopHealth
-from .observability import RuntimeObserver, TracingController
+from .observability import RuntimeObserver, TracingController, semantic_command_evidence
 from .overlay import OverlayServer
 from .pine import PineTelemetryBridge
 from .profiles.base import ProfileContext
@@ -201,7 +201,21 @@ class AutopilotApp:
                 template = self.detector.best_match(current_frame)
                 template_call_ms = (time.perf_counter() - template_started) * 1000.0
                 status = self.watchdog.update(motion)
-                semantic = self.semantic_bridge.poll(started)
+                command_evidence = None
+                if (
+                    isinstance(self.controller, TracingController)
+                    and isinstance(self.controller.inner, VirtualGamepadController)
+                ):
+                    commands_before = self.controller.command_snapshot()
+                    poll_begin = time.monotonic()
+                    semantic = self.semantic_bridge.poll(started)
+                    poll_end = time.monotonic()
+                    command_evidence = semantic_command_evidence(
+                        commands_before, self.controller.command_snapshot(), semantic,
+                        decision_time=started, poll_begin=poll_begin, poll_end=poll_end,
+                    )
+                else:
+                    semantic = self.semantic_bridge.poll(started)
                 performance = self.loop_health.snapshot(budget_ms).as_dict()
                 ctx = ProfileContext(
                     frame=current_frame,
@@ -254,6 +268,8 @@ class AutopilotApp:
                     **performance,
                     **semantic,
                 }
+                if command_evidence is not None:
+                    state["controller_semantic_evidence"] = command_evidence
                 telemetry = getattr(self.profile, "telemetry", None)
                 if callable(telemetry):
                     state.update(telemetry(ctx))
