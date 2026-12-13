@@ -15,6 +15,7 @@ class ExecutionObservation:
     sampled_at: float
     token: tuple[str, int]
     commands: dict
+    command_revision: int
     safe: bool
 
 
@@ -56,6 +57,7 @@ class SupervisedWaypointExecution:
             and len(obs.position) == 3
             and all(math.isfinite(v) and abs(v) <= 100000 for v in obs.position)
             and obs.token[0] == self.graph.scope
+            and obs.command_revision == self.controller.command_revision
             and obs.commands == self.controller.command_snapshot()
             and obs.commands.get("known") is True
         )
@@ -90,6 +92,7 @@ class SupervisedWaypointExecution:
         self.source, self.target = source, target
         self.attempt_id = uuid.uuid4().hex
         self.token = observation.token
+        self.source_height = observation.position[1]
         self.revision = self.controller.command_revision
         self.last_sample = -math.inf
         self.nonzero_commands = 0
@@ -126,6 +129,11 @@ class SupervisedWaypointExecution:
             or obs.sampled_at <= self.last_sample
         ):
             return self._finish("unsafe" if obs.safe is not True else "untrusted", release=True)
+        if (
+            abs(obs.position[1] - self.source_height) > 0.15
+            or self.graph._key(obs.position) not in {self.source, self.target}
+        ):
+            return self._finish("untrusted", release=True)
         if self.graph.edge_blocked(self.source, self.target):
             return self._finish("interrupted", release=True)
         self.last_sample = obs.sampled_at
