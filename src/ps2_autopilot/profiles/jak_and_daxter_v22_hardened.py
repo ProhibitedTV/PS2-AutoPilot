@@ -236,9 +236,11 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             return
         if tracker.active:
             remaining = tracker.route[tracker.index:]
-            if graph.cell_size == self.experience.bucket_size and any(
-                self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
-                for key in remaining
+            if any(graph.edge_blocked(a, b) for a, b in zip(remaining, remaining[1:])) or (
+                graph.cell_size == self.experience.bucket_size and any(
+                    self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
+                    for key in remaining
+                )
             ):
                 tracker.interrupt()
                 self.world_graph_advisory_route = None
@@ -427,6 +429,10 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 "jak_world_graph_scope": self.world_graph.scope if self.world_graph else None,
                 "jak_world_graph_nodes": len(self.world_graph.nodes) if self.world_graph else 0,
                 "jak_world_graph_observed_edges": len(self.world_graph.edges) if self.world_graph else 0,
+                "jak_world_graph_blocked_edges": sum(
+                    count >= self.world_graph.FAILURE_LIMIT
+                    for count in self.world_graph.edge_failures.values()
+                ) if self.world_graph else 0,
                 "jak_world_graph_advisory_route": list(self.world_graph_advisory_route or ()),
                 "jak_world_graph_shadow_route_status": self.world_graph_route_tracker.status,
                 "jak_world_graph_shadow_next_cell": self.world_graph_route_tracker.next_cell,
