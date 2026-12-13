@@ -280,3 +280,40 @@ def test_contact_session_rejects_slot_mutation_during_read(monkeypatch):
     with pytest.raises(JakContactProbeError, match="live GOAL symbol changed"):
         _contact_sample(session, mem)
     assert session.resolver is None
+
+
+def test_live_snapshot_refreshes_relocated_target_and_game_info():
+    mem = _retail_like_memory()
+    resolver = Jak1GoalResolver(mem, scan_start=0x001F0000, scan_batch=4096)
+    assert resolver.live_snapshot()["jak_x"] == 1.0
+    target, root, info = 0x00430004, 0x00440004, 0x00450004
+    mem.write32(target - 4, 0x00500204)
+    mem.write32(target + 128, root)
+    mem.write32(root - 4, 0x00500104)
+    mem.write_f32(root + 16, 16384.)
+    mem.write32(info - 4, 0x00500304)
+    mem.write_f32(info + 92, 3.)
+    mem.write32(resolver.symbols["*target*"].address, target)
+    mem.write32(resolver.symbols["*game-info*"].address, info)
+    state = resolver.live_snapshot()
+    assert state["jak_x"] == 4.
+    assert state["power_cells"] == 3
+    assert state["pine_target_ptr"] == "0x00430004"
+
+
+def test_live_snapshot_rejects_mid_read_slot_change(monkeypatch):
+    from ps2_autopilot.jak1_semantic import Jak1SemanticError
+
+    mem = _retail_like_memory()
+    resolver = Jak1GoalResolver(mem, scan_start=0x001F0000, scan_batch=4096)
+    resolver.live_snapshot()
+    original = resolver.snapshot
+
+    def snapshot():
+        result = original()
+        mem.write32(resolver.symbols["*target*"].address, 0x00430004)
+        return result
+
+    monkeypatch.setattr(resolver, "snapshot", snapshot)
+    with pytest.raises(Jak1SemanticError, match="live GOAL symbol changed"):
+        resolver.live_snapshot()
