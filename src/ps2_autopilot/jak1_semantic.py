@@ -196,6 +196,34 @@ class Jak1GoalResolver:
         self.symbols = result
         return result
 
+    def refresh_symbol_values(self, names: Iterable[str]) -> dict[str, GoalSymbol]:
+        """Revalidate discovered names and read live values without a full scan."""
+        symbols = self.build_symbol_map()
+        requested = tuple(dict.fromkeys(names))
+        if self.s7 is None or int(self.reader.read32(self.s7)) != self.s7:
+            raise Jak1SemanticError("cached GOAL anchor changed")
+        if any(name not in symbols for name in requested):
+            raise Jak1SemanticError("required cached GOAL symbol missing")
+        addresses = [symbols[name].address for name in requested]
+        if not all(self._valid_ee_ptr(addr) for addr in addresses):
+            raise Jak1SemanticError("invalid cached GOAL symbol address")
+        pointers = self.reader.read32_many(
+            addr + ORIGINAL_SYM_TO_STRING_OFFSET for addr in addresses
+        )
+        if len(pointers) != len(addresses) or any(
+            self._goal_string(int(ptr)) != name for name, ptr in zip(requested, pointers)
+        ):
+            raise Jak1SemanticError("cached GOAL symbol name changed")
+        values = self.reader.read32_many(addresses)
+        if len(values) != len(addresses):
+            raise Jak1SemanticError("incomplete cached GOAL symbol read")
+        refreshed = {
+            name: GoalSymbol(name, addr, int(value))
+            for name, addr, value in zip(requested, addresses, values)
+        }
+        symbols.update(refreshed)
+        return refreshed
+
     def symbol(self, name: str) -> GoalSymbol:
         symbols = self.build_symbol_map()
         try:
