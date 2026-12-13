@@ -5,7 +5,28 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from .spatial_calibration import MovementSample, fit_movement_calibration
+from .spatial_calibration import MovementCalibration, MovementSample, fit_movement_calibration
+
+
+def reviewed_calibration(raw: object) -> MovementCalibration:
+    if not isinstance(raw, dict) or raw.get("schema") != "spatial-movement-capture-v1":
+        raise ValueError("unsupported movement capture schema")
+    for field in ("game_id", "game_crc", "area", "camera_context"):
+        if not isinstance(raw.get(field), str) or not raw[field].strip():
+            raise ValueError(f"missing capture identity: {field}")
+    if raw.get("fixed_camera_grounded_intervals_reviewed") is not True:
+        raise ValueError("capture must be reviewed for fixed camera, grounded movement and input ownership")
+
+    def read_samples(name: str) -> list[MovementSample]:
+        rows = raw[name]
+        if not isinstance(rows, list):
+            raise ValueError(f"{name} must be a list")
+        return [
+            MovementSample(tuple(row["stick"]), tuple(row["displacement"]), row["seconds"])
+            for row in rows
+        ]
+
+    return fit_movement_calibration(read_samples("training"), read_samples("validation"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,24 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         raw = json.loads(args.capture.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict) or raw.get("schema") != "spatial-movement-capture-v1":
-            raise ValueError("unsupported movement capture schema")
-        for field in ("game_id", "game_crc", "area", "camera_context"):
-            if not isinstance(raw.get(field), str) or not raw[field].strip():
-                raise ValueError(f"missing capture identity: {field}")
-        if raw.get("fixed_camera_grounded_intervals_reviewed") is not True:
-            raise ValueError("capture must be reviewed for fixed camera, grounded movement and input ownership")
-
-        def read_samples(name: str) -> list[MovementSample]:
-            rows = raw[name]
-            if not isinstance(rows, list):
-                raise ValueError(f"{name} must be a list")
-            return [
-                MovementSample(tuple(row["stick"]), tuple(row["displacement"]), row["seconds"])
-                for row in rows
-            ]
-
-        result = fit_movement_calibration(read_samples("training"), read_samples("validation"))
+        result = reviewed_calibration(raw)
         report = {
             "schema": "spatial-movement-report-v1",
             "identity": {key: raw[key] for key in ("game_id", "game_crc", "area", "camera_context")},
