@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import json
 import math
 from pathlib import Path
@@ -83,6 +84,64 @@ class SpatialWorldGraph:
         self.previous = position
         self.previous_cell = key
         self.previous_at = now
+
+    def _reachable_paths(
+        self, start: str, *, min_observations: int, max_hops: int,
+        blocked: frozenset[str],
+    ) -> dict[str, tuple[str, ...]]:
+        """Bounded breadth-first search over observed directed connections."""
+        if min_observations < 1 or max_hops < 0:
+            raise ValueError("invalid route planning limits")
+        if start not in self.nodes or start in blocked:
+            return {}
+        adjacency: dict[str, list[str]] = {}
+        for (source, target), count in self.edges.items():
+            if count >= min_observations and target not in blocked:
+                adjacency.setdefault(source, []).append(target)
+        # Stable order: prefer repeatedly observed connections among equal-hop paths.
+        for source, targets in adjacency.items():
+            targets.sort(key=lambda target: (-self.edges[(source, target)], target))
+        paths = {start: (start,)}
+        queue = deque([start])
+        while queue:
+            source = queue.popleft()
+            path = paths[source]
+            if len(path) - 1 >= max_hops:
+                continue
+            for target in adjacency.get(source, ()):
+                if target not in paths:
+                    paths[target] = (*path, target)
+                    queue.append(target)
+        return paths
+
+    def observed_route(
+        self, start: str, target: str, *, min_observations: int = 2,
+        max_hops: int = 32, blocked: frozenset[str] = frozenset(),
+    ) -> tuple[str, ...] | None:
+        """Return an advisory route; recorded edges do not certify safe traversal."""
+        return self._reachable_paths(
+            start, min_observations=min_observations, max_hops=max_hops, blocked=blocked,
+        ).get(target)
+
+    def exploration_route(
+        self, start: str, *, min_observations: int = 2, max_hops: int = 16,
+        blocked: frozenset[str] = frozenset(),
+    ) -> tuple[str, ...] | None:
+        """Prefer a reachable, least-visited recorded cell, then shortest path.
+
+        Unknown cells are not destinations until observed. A route is a hint
+        for returning to a less-explored location, not an instruction to drive
+        toward a guessed frontier or to bypass game-specific safety.
+        """
+        paths = self._reachable_paths(
+            start, min_observations=min_observations, max_hops=max_hops, blocked=blocked,
+        )
+        candidates = (key for key in paths if key != start)
+        target = min(
+            candidates, key=lambda key: (self.nodes[key], len(paths[key]), key),
+            default=None,
+        )
+        return None if target is None else paths[target]
 
     def _load(self) -> None:
         try:
