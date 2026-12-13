@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+
 from ps2_autopilot.controllers.base import Controller
 from ps2_autopilot.jak_skill_engine import ActiveSkill
 from ps2_autopilot.jak_objectives import GeyserObjective
 from ps2_autopilot.spatial_progress import SpatialProgressMonitor, SpatialRouteCycleMonitor
+from ps2_autopilot.spatial_world import SpatialWorldGraph
 
 from .base import ProfileContext
 from .jak_and_daxter_v15 import VisualGoal
@@ -60,6 +63,8 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self._spatial_watchdog_serviced = False
         self.v22_spatial_mobility_probes = 0
         self.v22_spatial_route_relocations = 0
+        self.world_graph_area = str(cfg.get("world_graph_area") or "").strip()
+        self.world_graph: SpatialWorldGraph | None = None
 
     def _completed_scout_target(self, goal: VisualGoal) -> bool:
         flies = self.objective.flies_delta
@@ -176,6 +181,36 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         super()._start_ledge_jump(controller, ctx)
         return self._service_atomic_skill(controller, ctx)
 
+    def _observe_world_graph(self, ctx: ProfileContext, position: tuple[float, float, float]) -> None:
+        # The current PINE schema has no validated level identifier. Require an
+        # operator-selected coordinate space rather than merge unrelated levels.
+        if not self.world_graph_area:
+            return
+        game_id = ctx.semantic.get("pine_game_id")
+        crc = ctx.semantic.get("pine_game_crc")
+        if (
+            not game_id or not crc
+            or ctx.semantic.get("pine_schema_verified") is not True
+            or ctx.semantic.get("pine_semantic_schema") != "jak1-goal-symbols-v1"
+        ):
+            self._reset_world_graph_continuity()
+            return
+        scope = f"{game_id}:{crc}:jak1-goal-symbols-v1:{self.world_graph_area}"
+        if self.world_graph is None or self.world_graph.scope != scope:
+            if self.world_graph is not None:
+                self.world_graph.maybe_save(ctx.now, force=True)
+            digest = hashlib.blake2s(scope.encode("utf-8"), digest_size=8).hexdigest()
+            path = self.experience.path.with_name(f"jak_world_{digest}.json")
+            self.world_graph = SpatialWorldGraph(
+                path, scope=scope, cell_size=self.objective_planner.position_bucket_size,
+                max_step=self.learning_position_validation_max,
+            )
+        self.world_graph.observe(position, ctx.now)
+
+    def _reset_world_graph_continuity(self) -> None:
+        if self.world_graph is not None:
+            self.world_graph.reset_continuity()
+
     def _refresh_mobility_stall(self, ctx: ProfileContext) -> None:
         self._spatial_watchdog_serviced = True
         if (
@@ -183,6 +218,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             or self.objective_planner.progress_events != self._spatial_route_progress_events
         ):
             self.spatial_route.reset()
+            self._reset_world_graph_continuity()
             self._spatial_route_stage = self.objective.stage
             self._spatial_route_progress_events = self.objective_planner.progress_events
         if (
@@ -195,6 +231,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         ):
             self.spatial_progress.reset()
             self.spatial_route.reset()
+            self._reset_world_graph_continuity()
             self.mobility_low_motion_since = None
             return
 
@@ -202,6 +239,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         if grounded is False:
             self.spatial_progress.reset()
             self.spatial_route.reset()
+            self._reset_world_graph_continuity()
             self.mobility_low_motion_since = None
             return
         position = (
@@ -215,11 +253,13 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 self.mobility_low_motion_since = None
             self.spatial_progress.reset()
             self.spatial_route.reset()
+            self._reset_world_graph_continuity()
             super()._refresh_mobility_stall(ctx)
             return
 
         self.mobility_low_motion_since = self.spatial_progress.observe(position, ctx.now)
         self.spatial_route.observe(position, ctx.now)
+        self._observe_world_graph(ctx, position)
 
     def _spatial_route_due(self, ctx: ProfileContext) -> bool:
         return bool(
@@ -245,13 +285,17 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             # bypass the on-foot mobility monitor. Do not count that time.
             self.spatial_progress.reset()
             self.spatial_route.reset()
+            self._reset_world_graph_continuity()
             self.mobility_low_motion_since = None
+        if self.world_graph is not None:
+            self.world_graph.maybe_save(ctx.now)
         return action
 
     def _start_mobility_probe(self, controller: Controller, ctx: ProfileContext) -> str:
         if self._spatial_route_due(ctx):
             self.spatial_progress.reset()
             self.spatial_route.reset()
+            self._reset_world_graph_continuity()
             self.mobility_low_motion_since = None
             self.v22_spatial_route_relocations += 1
             self._begin_stagnation_commit(ctx, reason="spatial-route-cycle")
@@ -260,6 +304,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             self.v22_spatial_mobility_probes += 1
         self.spatial_progress.reset()
         self.spatial_route.reset()
+        self._reset_world_graph_continuity()
         self.mobility_low_motion_since = None
         super()._start_mobility_probe(controller, ctx)
         return self._service_atomic_skill(controller, ctx)
@@ -320,6 +365,9 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 "jak_spatial_mobility_probes_v22": self.v22_spatial_mobility_probes,
                 "jak_spatial_route_cycle_period_v22": self.spatial_route.period,
                 "jak_spatial_route_relocations_v22": self.v22_spatial_route_relocations,
+                "jak_world_graph_scope": self.world_graph.scope if self.world_graph else None,
+                "jak_world_graph_nodes": len(self.world_graph.nodes) if self.world_graph else 0,
+                "jak_world_graph_observed_edges": len(self.world_graph.edges) if self.world_graph else 0,
                 "jak_spatial_watchdog_active_v22": self.spatial_progress.anchor is not None,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
