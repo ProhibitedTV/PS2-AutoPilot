@@ -168,3 +168,31 @@ cadence may omit eligible reads. Compare session and epoch and inspect the
 retained gameplay evidence before using a pair of samples as a controlled
 movement interval. Do not infer constant camera orientation merely because
 the right stick is neutral (automatic camera motion is possible).
+
+
+### Extract candidate movement intervals
+
+For a retained single-area native verbose trace, run the read-only extractor:
+
+```shell
+python -m ps2_autopilot.spatial_calibration_extract runtime/verbose.jsonl --game-id YOUR_GAME_ID --game-crc YOUR_CRC --area geyser_rock --camera-context YOUR_CAPTURE_LABEL
+```
+
+Use actual game identity values from the trace. The output is a
+`spatial-movement-candidates-v1` report, **not** a reviewed calibration capture.
+Candidates require consecutive valid log rows, matching controller session/epoch
+and exact left-stick input, neutral right stick, no held buttons, fresh
+schema-verified PINE samples with explicit ground contact, and on-foot gameplay.
+Intervals are nonoverlapping, 0.1–2 seconds, with bounded poll duration and
+displacement. Broken log lines and invalid observations break continuity.
+The report includes source line numbers, decision IDs, poll bounds and
+rejection counts. The displacement and timing limits are conservative initial
+filters, not measured game-specific performance limits.
+
+The native contact probe must supply trusted grounded evidence; the ordinary
+position/count schema alone is insufficient. The existing verbose cadence may
+omit eligible polls, so an empty report is a useful diagnostic, not evidence
+that movement failed. Inspect retained video, controller ownership, camera
+orientation and intervening gameplay independently. Select distinct reviewed
+intervals for training and held-out validation using the capture format above.
+No automatic review approval, controller output, or calibration promotion occurs.
