@@ -89,7 +89,7 @@ class BoundedWaypointPolicy:
         if self.active:
             self.status = reason if reason in {
                 "interrupted", "unsafe", "untrusted", "ownership-lost",
-                "orientation-lost", "timed-out", "stalled", "arrived",
+                "orientation-lost", "timed-out", "stalled",
             } else "interrupted"
         return WaypointDecision(self.status)
 
@@ -125,6 +125,11 @@ class BoundedWaypointPolicy:
             self.status = "settling"
             self.issued = True
             return WaypointDecision(self.status, distance=distance)
+        if not self.issued or self.status == "settling":
+            # No forward progress is expected before a command or while braking.
+            # Reset the short stall window, never the total attempt deadline.
+            self.progress_at = now
+            self.best_distance = distance
         self.arrival_since = None
         if self.orientation.current(now, token=token) is None:
             return self.stop("orientation-lost")
