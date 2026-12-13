@@ -5,7 +5,7 @@ import math
 import time
 from typing import Callable
 
-from .jak_contact_probe import CONTACT_SCHEMA, SEMANTIC_SCHEMA, sample
+from .jak_contact_probe import CONTACT_SCHEMA, SEMANTIC_SCHEMA, JakContactSession, sample
 from .pine import PineClient
 from .spatial_execution import ExecutionObservation, SupervisedWaypointExecution
 
@@ -59,6 +59,28 @@ def read_observation(
         raise WaypointLabError("scene safety changed during read")
     # Timestamp the earliest possible sample time, not the end of the read.
     return ExecutionObservation(xyz, started, token, before, revision, True)
+
+
+def make_observer(
+    execution: SupervisedWaypointExecution, client: PineClient, *,
+    game_id: str, game_crc: str, token: tuple[str, int],
+    scene_safe: Callable[[], bool], clock: Callable[[], float] = time.monotonic,
+) -> Callable[[], ExecutionObservation]:
+    """Create a warm-cache sampler for one supervised lab context.
+
+    Warm and measure the session with no active movement before attempting
+    execution. A rejected sample must end the attempt; never retry in motion.
+    """
+    session = JakContactSession(client)
+
+    def observe() -> ExecutionObservation:
+        return read_observation(
+            execution, client, game_id=game_id, game_crc=game_crc,
+            token=token, scene_safe=scene_safe, clock=clock,
+            read_contact=session.sample,
+        )
+
+    return observe
 
 
 def run_single_edge(
