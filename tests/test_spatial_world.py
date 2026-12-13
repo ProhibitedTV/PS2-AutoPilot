@@ -157,3 +157,27 @@ def test_jak_advisory_planning_is_gated_and_discards_interrupted_route(tmp_path)
     p._reset_world_graph_continuity()
     assert p.world_graph_advisory_route is None
     assert p.world_graph.previous_cell is None
+
+
+def test_jak_shadow_route_tracks_ordered_cells_without_controller(tmp_path):
+    from ps2_autopilot.jak_objectives import PlannerSnapshot
+
+    p = JakAndDaxterV22Profile({
+        "ocr_enabled": False, "learning_memory_path": str(tmp_path / "experience.json"),
+    })
+    p.objective = PlannerSnapshot(replan_due=True)
+    p.world_graph = _route_graph(tmp_path)
+    p.world_graph.previous_cell = "0:0:0"
+    ctx = ProfileContext(np.zeros((32, 32, 3), dtype=np.uint8), 0., None, 10.)
+    p._refresh_world_graph_advice(ctx)
+    tracker = p.world_graph_route_tracker
+    assert tracker.active
+    assert tracker.next_cell == "1:0:0"
+    for cell, now in (("1:0:0", 10.2), ("1:0:0", 10.4),
+                      ("2:0:0", 10.6), ("2:0:0", 10.8)):
+        p.world_graph.previous_cell = cell
+        p._refresh_world_graph_advice(replace(ctx, now=now))
+    assert tracker.status == "arrived"
+    assert tracker.index == 2
+    assert p.world_graph_advisory_route is None
+    assert p.world_graph_next_plan_at > 10.8
