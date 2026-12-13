@@ -136,7 +136,9 @@ class SpatialWorldGraph:
         paths = self._reachable_paths(
             start, min_observations=min_observations, max_hops=max_hops, blocked=blocked,
         )
-        candidates = (key for key in paths if key != start)
+        candidates = (
+            key for key in paths if key != start and self.nodes[key] < self.nodes[start]
+        )
         target = min(
             candidates, key=lambda key: (self.nodes[key], len(paths[key]), key),
             default=None,
