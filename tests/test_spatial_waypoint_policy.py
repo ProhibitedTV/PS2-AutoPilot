@@ -114,3 +114,10 @@ def test_cannot_start_without_safety_or_fresh_orientation():
     assert not p.start((3., 0.), position=(0., 0.), now=1.5, token=TOKEN, safe=True)
     assert p.stop().status == "interrupted"
     start(p)
+
+
+def test_delayed_first_command_does_not_claim_stall_or_arrival():
+    p = policy(stall_timeout=.2)
+    start(p)
+    assert step(p, (0., 0.), 1.8).status == "moving"
+    assert p.stop("arrived").status == "interrupted"
