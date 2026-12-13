@@ -196,3 +196,24 @@ that movement failed. Inspect retained video, controller ownership, camera
 orientation and intervening gameplay independently. Select distinct reviewed
 intervals for training and held-out validation using the capture format above.
 No automatic review approval, controller output, or calibration promotion occurs.
+
+
+### Experimental movement-frame orientation tracking
+
+The reusable `MovementOrientationTracker` in `spatial_orientation.py` estimates
+a rotation relative to a reviewed fixed-camera movement calibration. It is
+not a camera-yaw reader. A recent window must contain at least two independent
+movement directions consistent with a common rotation and the reference speed.
+An inconsistent observation, stale estimate, changed scope/continuity token,
+overlap or gap with insufficient fresh evidence cannot authorize a suggestion.
+The default window is four seconds and estimates expire one second after the
+last supporting interval. These are initial offline test limits, not native
+Jak performance measurements.
+
+Use only reviewed, unobstructed grounded movement intervals with the same
+build, area and controller context. Callers must reset on lost telemetry,
+hazards, camera-context transitions or other input owners. A new orientation
+requires fresh corroborating samples; neutral right-stick input alone is not
+camera evidence. The tracker is a library component, not yet called by the
+production profile. Native replay and calibration are prerequisites to any
+live shadow-mode integration or controller authority.
