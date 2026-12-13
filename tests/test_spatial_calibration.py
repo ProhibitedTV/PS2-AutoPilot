@@ -78,3 +78,31 @@ def test_advisory_stick_rejects_invalid_request():
         fitted.suggest((1., 0.), magnitude=1.5)
     with pytest.raises(ValueError):
         fitted.suggest((float("inf"), 0.))
+
+
+def test_read_only_capture_report_requires_identity_and_review(tmp_path, capsys):
+    import json
+    from dataclasses import asdict
+    from ps2_autopilot.spatial_calibration_cli import main
+
+    training, validation = samples(((0., -2.), (1.5, 0.)))
+    capture = {
+        "schema": "spatial-movement-capture-v1", "game_id": "TEST",
+        "game_crc": "ABCD", "area": "test-area", "camera_context": "fixed-test-view",
+        "fixed_camera_grounded_intervals_reviewed": True,
+        "training": [asdict(row) for row in training],
+        "validation": [asdict(row) for row in validation],
+    }
+    path = tmp_path / "capture.json"
+    path.write_text(json.dumps(capture), encoding="utf-8")
+    before = path.read_bytes()
+    assert main([str(path)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["advisory_only"] is True
+    assert report["identity"]["game_crc"] == "ABCD"
+    assert report["calibration"]["max_validation_error"] < 1e-10
+    assert path.read_bytes() == before
+    capture["fixed_camera_grounded_intervals_reviewed"] = False
+    path.write_text(json.dumps(capture), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main([str(path)])
