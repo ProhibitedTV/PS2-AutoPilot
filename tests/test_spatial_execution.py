@@ -191,3 +191,123 @@ def test_release_failure_is_visible_and_never_reviewable(tmp_path, monkeypatch):
     assert e.outcome()["release_status"] == "failed"
     assert not e.outcome()["eligible_for_review"]
     assert not e.controller.command_snapshot()["known"]
+
+
+class LabClock:
+    def __init__(self):
+        self.now = 1.5
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def contact_row():
+    from ps2_autopilot.jak_contact_probe import CONTACT_SCHEMA, SEMANTIC_SCHEMA
+    return {
+        "pine_game_id": "TEST", "pine_game_crc": "ABCD", "pine_status": "running",
+        "pine_available": True, "pine_verified": True, "pine_stale": False,
+        "pine_schema_verified": True, "pine_semantic_schema": SEMANTIC_SCHEMA,
+        "pine_contact_schema": CONTACT_SCHEMA, "pine_contact_verified": True,
+        "jak_grounded": True, "jak_on_water": False,
+        "jak_x": .2, "jak_y": 0., "jak_z": .2,
+    }
+
+
+@pytest.mark.parametrize("change", [
+    {"pine_game_crc": "OTHER"}, {"pine_status": "paused"},
+    {"pine_contact_verified": False}, {"jak_grounded": False},
+    {"jak_on_water": True}, {"pine_stale": True}, {"jak_x": float("nan")},
+])
+def test_lab_contact_source_rejects_invalid_native_evidence(tmp_path, change):
+    from ps2_autopilot.jak_waypoint_lab import read_observation, WaypointLabError
+    e, pad = setup(tmp_path)
+    before = list(pad.calls)
+    with pytest.raises(WaypointLabError):
+        read_observation(e, None, game_id="TEST", game_crc="ABCD", token=TOKEN,
+                         scene_safe=lambda: True, clock=LabClock(),
+                         read_contact=lambda *a, **k: {**contact_row(), **change})
+    assert pad.calls == before
+
+
+def test_lab_contact_source_records_start_time_and_revision(tmp_path):
+    from ps2_autopilot.jak_waypoint_lab import read_observation
+    e, pad = setup(tmp_path)
+    clock = LabClock()
+    def read(*args, **kwargs):
+        assert kwargs == {"expected_game_id": "TEST", "expected_crc": "ABCD"}
+        clock.sleep(.05)
+        return contact_row()
+    observation = read_observation(
+        e, None, game_id="TEST", game_crc="ABCD", token=TOKEN,
+        scene_safe=lambda: True, clock=clock, read_contact=read,
+    )
+    assert observation.sampled_at == 1.5
+    assert observation.command_revision == e.controller.command_revision
+    assert observation.position == (.2, 0., .2)
+
+
+@pytest.mark.parametrize("mode", ["slow", "competing", "unsafe"])
+def test_lab_contact_source_detects_interrupted_read(tmp_path, mode):
+    from ps2_autopilot.jak_waypoint_lab import read_observation, WaypointLabError
+    e, pad = setup(tmp_path)
+    clock = LabClock()
+    safe = True
+    def read(*args, **kwargs):
+        nonlocal safe
+        if mode == "slow":
+            clock.sleep(.2)
+        elif mode == "competing":
+            e.controller.set_left_stick(0., 0.)
+        else:
+            safe = False
+        return contact_row()
+    with pytest.raises(WaypointLabError):
+        read_observation(e, None, game_id="TEST", game_crc="ABCD", token=TOKEN,
+                         scene_safe=lambda: safe, clock=clock, read_contact=read)
+
+
+def run_lab(e, clock, observe, **kwargs):
+    from ps2_autopilot.jak_waypoint_lab import run_single_edge
+    return run_single_edge(e, source=A, target=B, target_position=(1.2, 0., .2),
+                           observe=observe, edge_reviewed=True, clock=clock,
+                           sleep=clock.sleep, **kwargs)
+
+
+def test_lab_loop_retains_review_record_and_releases_on_arrival(tmp_path):
+    e, pad = setup(tmp_path)
+    clock = LabClock()
+    positions = iter([(.2, 0., .2), (1.1, 0., .2), (1.2, 0., .2), (1.2, 0., .2)])
+    report = run_lab(e, clock, lambda: obs(e, clock(), next(positions)), interval=.2)
+    assert report["reason"] == "arrived"
+    assert report["outcome"]["eligible_for_review"]
+    assert report["native_validation_claimed"] is False
+    assert report["records"][0]["decision"]["status"] == "moving"
+    assert pad.calls[-1] == ("reset",)
+    assert not e.graph.edge_attempts
+
+
+@pytest.mark.parametrize("limit", ["samples", "deadline"])
+def test_lab_bounds_release_owned_controller(tmp_path, limit):
+    e, pad = setup(tmp_path)
+    clock = LabClock()
+    bounds = {"max_samples": 1} if limit == "samples" else {"max_seconds": .15}
+    report = run_lab(e, clock, lambda: obs(e, clock()), **bounds)
+    assert report["reason"] == ("sample-limit" if limit == "samples" else "lab-deadline")
+    assert report["outcome"]["status"] == "interrupted"
+    assert pad.calls[-1] == ("reset",)
+
+
+def test_lab_sampler_exception_releases_controller(tmp_path):
+    e, pad = setup(tmp_path)
+    clock = LabClock()
+    def observe():
+        if clock() > 1.5:
+            raise RuntimeError("contact lost")
+        return obs(e, clock())
+    with pytest.raises(RuntimeError, match="contact lost"):
+        run_lab(e, clock, observe)
+    assert pad.calls[-1] == ("reset",)
+    assert not e.active

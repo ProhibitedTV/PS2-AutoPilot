@@ -308,3 +308,30 @@ controller and emulator evidence, continuous movement, contact and successful
 release before independently accepting an outcome. The adapter is tested with
 fake controllers, not wired into the runtime or production Jak policy.
 Native supervised validation and actual evidence capture remain required.
+
+
+### Supervised native waypoint lab harness
+
+`jak_waypoint_lab.read_observation` uses the existing read-only Jak contact
+probe and requires exact game ID/CRC, running emulator status, verified
+GOAL and contact schemas, grounded non-water contact, a known traced command
+snapshot and unchanged dispatch revision, and explicit scene safety checks
+before and after the read. The observation timestamp conservatively uses
+the beginning of the read. Measure the probe's native latency before
+dispatch: reads exceeding the adapter's default 150 ms age budget are
+rejected. The existing contact probe may require expensive symbol discovery;
+no native latency measurement is yet available.
+
+`run_single_edge` is a bounded synchronous lab orchestration function, not
+an unattended executable or watchdog. It requires an already configured
+opt-in execution adapter, a fresh corroborated orientation estimate in the
+same context, a reviewed observed edge and destination, an observation
+callback and exclusive supervised dispatch. It attempts at most one edge
+(default eight seconds/100 samples), records observations and decisions,
+and closes the adapter even on exceptions. It does not launch PCSX2,
+load a savestate, write graph outcomes or enable production authority.
+A blocked external call can delay cleanup; the lab operator must have an
+independent emergency stop and keep competing input sources disabled.
+Native validation requires real PCSX2/PINE and virtual gamepad, a reviewed
+flat scene, measured contact-read latency, and retained video/command evidence.
+Fake-clock/controller tests do not establish native arrival.
