@@ -228,7 +228,12 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             return
         token = (graph.scope, graph.continuity_epoch)
         tracker = self.world_graph_route_tracker
+        was_tracking = tracker.active
         tracker.observe(start, ctx.now, token=token)
+        if was_tracking and not tracker.active:
+            self.world_graph_advisory_route = None
+            self.world_graph_next_plan_at = max(self.world_graph_next_plan_at, ctx.now + 5.0)
+            return
         if tracker.active:
             remaining = tracker.route[tracker.index:]
             if graph.cell_size == self.experience.bucket_size and any(
@@ -237,6 +242,8 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             ):
                 tracker.interrupt()
                 self.world_graph_advisory_route = None
+                self.world_graph_next_plan_at = max(self.world_graph_next_plan_at, ctx.now + 5.0)
+                return
             else:
                 self.world_graph_advisory_route = remaining
                 return
