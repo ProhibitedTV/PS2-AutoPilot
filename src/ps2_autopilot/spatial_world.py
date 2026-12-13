@@ -38,10 +38,12 @@ class SpatialWorldGraph:
         self.edges: dict[tuple[str, str], int] = {}
         self.dirty = False
         self.last_save_at = 0.0
+        self.continuity_epoch = 0
         self.reset_continuity()
         self._load()
 
     def reset_continuity(self) -> None:
+        self.continuity_epoch += 1
         self.previous: tuple[float, float, float] | None = None
         self.previous_cell: str | None = None
         self.previous_at: float | None = None
