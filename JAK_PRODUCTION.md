@@ -117,3 +117,34 @@ Until those gates pass, “production-candidate” is the intentional maturity l
 ## Experimental observed world graph
 
 For a supervised, single-area calibration run, add `world_graph_area: geyser_rock` under the Jak profile configuration. Leave it unset for normal unattended runs until a reliable runtime level identity is available. Stop or disable recording before leaving the named coordinate space. The graph records only ordinary grounded exploration with movement-validated, fresh, schema-verified PINE XYZ and game ID/CRC. Nodes are position buckets; directed edges are observed transitions, not certified routes. Gaps, menu/skill ownership and large discontinuities break continuity. A build/area-scoped `jak_world_*.json` beside the experience memory is periodically saved atomically. Telemetry reports the scope and node/edge counts. The graph is bounded and does not steer the controller or replace the trace-calibrated Geyser route manifest. No named landmark coordinates are prepopulated.
+
+
+### Fixed-camera movement calibration (offline advisory)
+
+Before granting graph navigation controller authority, gather controlled intervals
+in a safe, flat single-area lab with stable camera orientation, verified PINE X/Z
+position and grounded contact. Record actual normalized left-stick inputs and
+matching displacement (end minus start, world X/Z) and elapsed seconds; exclude
+camera turns, button/skill actions, collisions, menus, respawns and stale samples.
+Use four or more independent training intervals spanning both axes (including
+opposite directions) and at least two separate held-out intervals spanning both
+axes. Retain the original trace and controller evidence for review. Do not reuse
+the transform after changing camera orientation, game build or coordinate space.
+
+Prepare a JSON capture with schema `spatial-movement-capture-v1`, nonempty
+`game_id`, `game_crc`, `area`, `camera_context`, and the boolean
+`fixed_camera_grounded_intervals_reviewed` set true only after reviewing the
+native evidence. The `training` and `validation` arrays contain objects with
+`stick` (two normalized values), `displacement` (two world X/Z values) and
+`seconds` (0.1–2.0). Run:
+
+```shell
+python -m ps2_autopilot.spatial_calibration_cli path/to/capture.json
+```
+
+The command is read-only and produces an advisory matrix, conditioning and
+training/held-out residuals. Both input sets and the fitted transform must be
+well-conditioned, and every interval must meet the default 25% relative velocity
+error budget. Passing synthetic tests or a manually reviewed fixed-camera fit
+does not establish a live heading estimator or authorize autonomous steering.
+No capture values are supplied here because native calibration is outstanding.
