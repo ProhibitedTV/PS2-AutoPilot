@@ -4,10 +4,12 @@ from collections import Counter, deque
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import sys
 import time
 import traceback
+import uuid
 from typing import Any, Callable
 
 import cv2
@@ -73,6 +75,7 @@ class TracingController(Controller):
         self._last_stick: dict[str, tuple[float, float, float]] = {}
         self._command_sticks = {"left_stick": (0.0, 0.0), "right_stick": (0.0, 0.0)}
         self._command_epoch = 0
+        self._command_session = uuid.uuid4().hex
         self._command_buttons: set[str] = set()
         self._command_state_known = False
 
@@ -110,13 +113,26 @@ class TracingController(Controller):
         """Exact forwarded commands, not emulator readback or physical input."""
         return {
             "known": self._command_state_known,
+            "session": self._command_session,
             "epoch": self._command_epoch,
             "left": list(self._command_sticks["left_stick"]),
             "right": list(self._command_sticks["right_stick"]),
             "held": sorted(self._command_buttons),
         }
 
+    def _forward(self, method: Callable, *args: Any) -> None:
+        try:
+            method(*args)
+        except Exception:
+            # A backend failure can leave a partially applied command. Only a
+            # subsequent successful full reset establishes a known baseline.
+            self._command_state_known = False
+            self._command_epoch += 1
+            raise
+
     def _record_stick_state(self, key: str, x: float, y: float) -> None:
+        if not all(math.isfinite(v) and -1.0 <= v <= 1.0 for v in (x, y)):
+            self._command_state_known = False
         if self._command_sticks[key] != (x, y):
             self._command_epoch += 1
             self._command_sticks[key] = (x, y)
@@ -138,24 +154,24 @@ class TracingController(Controller):
     def tap(self, action: str, duration: float = 0.08) -> None:
         self._emit("tap", action=action, duration=float(duration))
         self._command_epoch += 1
-        self.inner.tap(action, duration)
+        self._forward(self.inner.tap, action, duration)
 
     def hold(self, action: str) -> None:
         self._emit("hold", action=action)
         self._command_epoch += 1
-        self.inner.hold(action)
+        self._forward(self.inner.hold, action)
         self._command_buttons.add(action)
 
     def release(self, action: str) -> None:
         self._emit("release", action=action)
         self._command_epoch += 1
-        self.inner.release(action)
+        self._forward(self.inner.release, action)
         self._command_buttons.discard(action)
 
     def release_all(self) -> None:
         self._emit("release_all")
         self._command_epoch += 1
-        self.inner.release_all()
+        self._forward(self.inner.release_all)
         self._command_sticks = {"left_stick": (0.0, 0.0), "right_stick": (0.0, 0.0)}
         self._command_buttons.clear()
         self._command_state_known = True
@@ -165,15 +181,44 @@ class TracingController(Controller):
         x, y = float(x), float(y)
         if self._stick_should_log("left_stick", x, y):
             self._emit("left_stick", x=x, y=y)
-        self.inner.set_left_stick(x, y)
+        self._forward(self.inner.set_left_stick, x, y)
         self._record_stick_state("left_stick", x, y)
 
     def set_right_stick(self, x: float, y: float) -> None:
         x, y = float(x), float(y)
         if self._stick_should_log("right_stick", x, y):
             self._emit("right_stick", x=x, y=y)
-        self.inner.set_right_stick(x, y)
+        self._forward(self.inner.set_right_stick, x, y)
         self._record_stick_state("right_stick", x, y)
+
+
+def semantic_command_evidence(
+    before: dict[str, Any], after: dict[str, Any], semantic: dict[str, Any],
+    *, decision_time: float, poll_begin: float, poll_end: float,
+) -> dict[str, Any] | None:
+    """Associate a fresh PINE sample with unchanged known proxy commands.
+
+    The runtime calls this before policy dispatch. Poll times bound the read;
+    they are not a claim of exact emulator sampling time.
+    """
+    if (
+        before != after or before.get("known") is not True
+        or semantic.get("pine_available") is not True
+        or semantic.get("pine_verified") is not True
+        or semantic.get("pine_stale") is not False
+        or semantic.get("pine_sampled_at") != decision_time
+        or not all(math.isfinite(v) for v in (decision_time, poll_begin, poll_end))
+        or not decision_time <= poll_begin <= poll_end
+    ):
+        return None
+    return {
+        "schema": "semantic-command-evidence-v1",
+        "backend": "virtual_gamepad",
+        "commands": before,
+        "pine_sampled_at": decision_time,
+        "poll_begin_monotonic": poll_begin,
+        "poll_end_monotonic": poll_end,
+    }
 
 
 class RuntimeObserver:
