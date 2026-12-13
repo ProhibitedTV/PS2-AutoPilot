@@ -84,3 +84,76 @@ def test_jak_graph_requires_explicit_area_and_verified_build(tmp_path):
     assert not p.world_graph.edges
     p._refresh_mobility_stall(replace(ctx, now=1.6, semantic={**ctx.semantic, "pine_game_crc": "EFGH", "pine_stale": True}))
     assert p.world_graph.previous_cell is None
+
+
+def _route_graph(tmp_path):
+    g = graph(tmp_path / "graph.json")
+    g.nodes = {"0:0:0": 8, "1:0:0": 5, "2:0:0": 2, "3:0:0": 1, "4:0:0": 1}
+    g.edges = {
+        ("0:0:0", "1:0:0"): 4,
+        ("1:0:0", "2:0:0"): 3,
+        ("0:0:0", "3:0:0"): 1,
+    }
+    return g
+
+
+def test_route_search_uses_only_observed_direction_and_repeated_edges(tmp_path):
+    g = _route_graph(tmp_path)
+    assert g.observed_route("0:0:0", "2:0:0") == ("0:0:0", "1:0:0", "2:0:0")
+    assert g.observed_route("2:0:0", "0:0:0") is None
+    assert g.observed_route("0:0:0", "3:0:0") is None
+    assert g.observed_route("0:0:0", "3:0:0", min_observations=1) == ("0:0:0", "3:0:0")
+    assert g.observed_route("0:0:0", "4:0:0") is None
+
+
+def test_exploration_prefers_reachable_less_visited_cells(tmp_path):
+    g = _route_graph(tmp_path)
+    assert g.exploration_route("0:0:0") == ("0:0:0", "1:0:0", "2:0:0")
+    assert g.exploration_route("0:0:0", max_hops=1) == ("0:0:0", "1:0:0")
+    assert g.exploration_route("0:0:0", max_hops=0) is None
+    assert g.exploration_route("2:0:0") is None
+    g.nodes["0:0:0"] = 1
+    assert g.exploration_route("0:0:0") is None
+
+
+def test_blocked_cells_cannot_be_targets_or_intermediate_steps(tmp_path):
+    g = _route_graph(tmp_path)
+    blocked = frozenset({"1:0:0"})
+    assert g.observed_route("0:0:0", "2:0:0", blocked=blocked) is None
+    assert g.exploration_route("0:0:0", blocked=blocked) is None
+    assert g.observed_route("1:0:0", "2:0:0", blocked=blocked) is None
+
+
+def test_equal_length_routes_are_deterministic_and_prefer_stronger_edges(tmp_path):
+    g = _route_graph(tmp_path)
+    g.edges[("0:0:0", "3:0:0")] = 6
+    g.edges[("3:0:0", "2:0:0")] = 2
+    assert g.observed_route("0:0:0", "2:0:0") == ("0:0:0", "3:0:0", "2:0:0")
+
+
+def test_jak_advisory_planning_is_gated_and_discards_interrupted_route(tmp_path):
+    from ps2_autopilot.jak_objectives import GeyserObjective, PlannerSnapshot
+
+    p = JakAndDaxterV22Profile({
+        "ocr_enabled": False, "learning_memory_path": str(tmp_path / "experience.json"),
+    })
+    p.world_graph = _route_graph(tmp_path)
+    p.world_graph.cell_size = p.experience.bucket_size
+    p.world_graph.previous_cell = "0:0:0"
+    ctx = ProfileContext(np.zeros((32, 32, 3), dtype=np.uint8), 0., None, 10.)
+    p._refresh_world_graph_advice(ctx)
+    assert p.world_graph_advisory_route is None
+    p.objective = PlannerSnapshot(replan_due=True)
+    p._refresh_world_graph_advice(ctx)
+    assert p.world_graph_advisory_route == ("0:0:0", "1:0:0", "2:0:0")
+    p.experience.mark(("xyz:1:0:0",), now=11., event="danger", danger=10.)
+    p._refresh_world_graph_advice(replace(ctx, now=16.))
+    assert p.world_graph_advisory_route is None
+    p.world_graph_advisory_route = ("0:0:0", "1:0:0")
+    p.objective = PlannerSnapshot(stage=GeyserObjective.RETURN_WARP, replan_due=True)
+    p._refresh_world_graph_advice(replace(ctx, now=22.))
+    assert p.world_graph_advisory_route is None
+    p.world_graph_advisory_route = ("0:0:0", "1:0:0")
+    p._reset_world_graph_continuity()
+    assert p.world_graph_advisory_route is None
+    assert p.world_graph.previous_cell is None
