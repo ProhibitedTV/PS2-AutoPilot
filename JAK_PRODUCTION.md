@@ -283,3 +283,28 @@ The optional graph field remains readable alongside older graph files.
 The Jak profile interrupts advisory routes crossing blocked connections and
 reports their count. No production caller yet records real execution outcomes;
 this requires native waypoint execution and verified controller ownership.
+
+
+### Supervised waypoint execution adapter (not production enabled)
+
+`SupervisedWaypointExecution` bridges the pure waypoint policy to a traced
+controller for a single independently reviewed, observed, unblocked edge.
+Execution is disabled by default. The caller must be a supervised,
+single-threaded lab owner, provide fresh grounded XYZ observations and
+the matching command snapshot/revision from the semantic poll, select an
+actually observed destination (not a cell center), and use a context manager
+or finally block. Start requires known neutral commands and a current
+orientation estimate. The adapter rejects off-edge motion, excessive vertical
+drift, stale/duplicate observations and competing controller calls (including
+identical stick writes). On an owned terminal or error exit it requests a full
+controller reset; a failed reset is surfaced as an exception and failed release
+status. If another owner has issued commands, it stops without overwriting
+them; the enclosing lab must resolve ownership and ensure neutralization.
+There is no asynchronous watchdog or hardware-exclusive lease here.
+
+The attempt report deliberately sets `execution_verified: false` even for an
+apparent arrival. No graph outcome is recorded automatically; inspect actual
+controller and emulator evidence, continuous movement, contact and successful
+release before independently accepting an outcome. The adapter is tested with
+fake controllers, not wired into the runtime or production Jak policy.
+Native supervised validation and actual evidence capture remain required.
