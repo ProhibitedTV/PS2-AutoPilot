@@ -2,9 +2,12 @@ import json
 import time
 
 import numpy as np
+import pytest
 
 from ps2_autopilot.controllers.base import Controller
-from ps2_autopilot.observability import RuntimeObserver, TracingController, summarize_runtime
+from ps2_autopilot.observability import (
+    RuntimeObserver, TracingController, semantic_command_evidence, summarize_runtime,
+)
 
 
 class FakeController(Controller):
@@ -212,3 +215,96 @@ def test_summary_reads_session_and_runtime_logs(tmp_path):
     assert summary["uptime_seconds"] == 3661
     assert summary["failure_bundles"] == 1
     assert summary["input_kinds"]["tap"] == 1
+
+
+def test_command_snapshot_tracks_subthreshold_changes_without_extra_logs():
+    events = []
+    c = TracingController(FakeController(), events.append, stick_interval_seconds=99.0)
+    assert c.command_snapshot()["known"] is False
+    c.release_all()
+    c.set_left_stick(.4, .5)
+    before = c.command_snapshot()
+    c.set_left_stick(.41, .51)
+    after = c.command_snapshot()
+    assert after["known"]
+    assert after["left"] == [.41, .51]
+    assert after["epoch"] == before["epoch"] + 1
+    assert before["left"] == [.4, .5]
+    assert sum(event.kind == "left_stick" for event in events) == 1
+    c.set_left_stick(.41, .51)
+    assert c.command_snapshot() == after
+    c.tap("cross")
+    assert c.command_snapshot()["epoch"] == after["epoch"] + 1
+    c.hold("r2")
+    assert c.command_snapshot()["held"] == ["r2"]
+    c.release("r2")
+    assert c.command_snapshot()["held"] == []
+    c.release_all()
+    assert c.command_snapshot()["left"] == [0.0, 0.0]
+    assert c.command_snapshot()["right"] == [0.0, 0.0]
+    assert c.command_snapshot()["session"] != TracingController(FakeController(), events.append).command_snapshot()["session"]
+
+
+def test_failed_controller_operation_invalidates_snapshot_until_reset(monkeypatch):
+    inner = FakeController()
+    c = TracingController(inner, lambda event: None)
+    c.release_all()
+    def fail(*args):
+        raise RuntimeError("backend failure")
+    monkeypatch.setattr(inner, "set_left_stick", fail)
+    with pytest.raises(RuntimeError):
+        c.set_left_stick(.5, .5)
+    assert not c.command_snapshot()["known"]
+    c.release_all()
+    assert c.command_snapshot()["known"]
+    c.set_right_stick(0.0, 0.0)
+
+
+def test_release_all_resets_stick_sampling_baseline():
+    events = []
+    c = TracingController(FakeController(), events.append, stick_interval_seconds=99.0)
+    c.set_left_stick(.5, .5)
+    c.release_all()
+    c.set_left_stick(.5, .5)
+    assert sum(event.kind == "left_stick" for event in events) == 2
+
+
+def _fresh_semantic():
+    return {
+        "pine_available": True, "pine_verified": True, "pine_stale": False,
+        "pine_sampled_at": 10.0,
+    }
+
+
+def _associate(before, after, semantic):
+    return semantic_command_evidence(
+        before, after, semantic, decision_time=10.0, poll_begin=10.01, poll_end=10.02,
+    )
+
+
+def test_fresh_read_is_associated_with_pre_policy_snapshot():
+    c = TracingController(FakeController(), lambda event: None)
+    c.release_all()
+    c.set_left_stick(0.0, .6)
+    snap = c.command_snapshot()
+    result = _associate(snap, c.command_snapshot(), _fresh_semantic())
+    c.set_left_stick(.6, 0.0)
+    assert result["commands"]["left"] == [0.0, .6]
+    assert result["pine_sampled_at"] == 10.0
+    assert result["poll_begin_monotonic"] == 10.01
+    assert result["poll_end_monotonic"] == 10.02
+    assert _associate(snap, c.command_snapshot(), _fresh_semantic()) is None
+
+
+@pytest.mark.parametrize("change", [
+    {"pine_sampled_at": 9.5}, {"pine_stale": True}, {"pine_verified": False},
+    {"pine_available": False},
+])
+def test_cached_or_untrusted_semantics_cannot_claim_current_commands(change):
+    c = TracingController(FakeController(), lambda event: None)
+    c.release_all()
+    snap = c.command_snapshot()
+    assert _associate(snap, snap, {**_fresh_semantic(), **change}) is None
+    c.set_left_stick(2.0, 0.0)
+    invalid = c.command_snapshot()
+    assert _associate(invalid, invalid, _fresh_semantic()) is None

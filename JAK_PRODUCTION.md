@@ -148,3 +148,23 @@ well-conditioned, and every interval must meet the default 25% relative velocity
 error budget. Passing synthetic tests or a manually reviewed fixed-camera fit
 does not establish a live heading estimator or authorize autonomous steering.
 No capture values are supplied here because native calibration is outstanding.
+
+
+### Controller-command evidence
+
+With the virtual gamepad backend and runtime observability enabled, fresh
+identity-verified PINE polls can now carry `controller_semantic_evidence` in
+the full verbose state. It contains a proxy session ID, command epoch, exact
+normalized forwarded stick values, held action names, and monotonic bounds
+around the semantic read. A successful full controller reset establishes the
+known baseline. Small stick changes and discrete actions advance the epoch even
+when a stick log entry is sampled out; repeated identical stick writes do not.
+Cached or failed polls and unknown command state do not get paired with fresh
+command evidence. The record is taken before that decision's policy inputs.
+
+These snapshots are not emulator controller readback, camera orientation
+measurements, or automatic calibration samples. The ordinary verbose trace
+cadence may omit eligible reads. Compare session and epoch and inspect the
+retained gameplay evidence before using a pair of samples as a controlled
+movement interval. Do not infer constant camera orientation merely because
+the right stick is neutral (automatic camera motion is possible).
