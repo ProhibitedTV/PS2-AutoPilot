@@ -319,6 +319,25 @@ class PineTelemetryBridge:
     def _jak1_fields(self, now: float) -> dict[str, Any]:
         if not self.auto_jak1_symbols:
             return {}
+        if self.snapshot.emulator_status != "running" or (
+            (self.expected_ids or self.expected_crcs or self.expected_title_contains)
+            and not self._identity_verified()
+            # Title-only automatic discovery is permitted, but does not unlock
+            # manually configured memory addresses.
+            and not (
+                not self.expected_ids and not self.expected_crcs
+                and self.expected_title_contains
+                and self.expected_title_contains in str(self.snapshot.game_title or "").lower()
+            )
+        ):
+            self._jak1_resolver = None
+            self._resolver_identity = None
+            self._schema_fields = {}
+            self._next_schema_at = 0.0
+            return {
+                "pine_schema_verified": False,
+                "pine_schema_error": "automatic Jak schema skipped: identity or running-state gate failed",
+            }
         title = str(self.snapshot.game_title or "").lower()
         if "jak" not in title or "daxter" not in title:
             return {
@@ -326,15 +345,17 @@ class PineTelemetryBridge:
                 "pine_schema_error": "automatic Jak 1 schema skipped: title does not identify Jak and Daxter",
             }
         identity = (self.snapshot.game_id, self.snapshot.game_crc)
-        if self._jak1_resolver is None or self._resolver_identity != identity:
-            self._jak1_resolver = Jak1GoalResolver(self.client)
+        if self._resolver_identity != identity:
+            self._jak1_resolver = None
             self._resolver_identity = identity
             self._schema_fields = {}
             self._next_schema_at = 0.0
-        if now < self._next_schema_at and self._schema_fields:
+        if now < self._next_schema_at and self._schema_fields.get("pine_schema_verified") is False:
             return dict(self._schema_fields)
+        if self._jak1_resolver is None:
+            self._jak1_resolver = Jak1GoalResolver(self.client)
         try:
-            fields = self._jak1_resolver.snapshot()
+            fields = self._jak1_resolver.live_snapshot()
         except Jak1SemanticError as exc:
             fields = {
                 "pine_schema_verified": False,
@@ -344,9 +365,11 @@ class PineTelemetryBridge:
             # A scan can be substantial. Do not rerun it every 250 ms while the game
             # is still booting/loading or if the current build does not match.
             self._next_schema_at = now + self.schema_retry_interval
+            self._jak1_resolver = None
         else:
-            # Once the symbol map is cached, refreshing live pointers/values is cheap.
-            self._next_schema_at = now + self.interval
+            # Only failed discovery is throttled. A successful sample is never
+            # republished with a new poll timestamp by the schema cache.
+            self._next_schema_at = 0.0
         self._schema_fields = dict(fields)
         return fields
 
@@ -365,6 +388,7 @@ class PineTelemetryBridge:
                 self._refresh_identity(now)
             else:
                 self.snapshot.emulator_status = self.client.status()
+            self.snapshot.verified = self._identity_verified()
             fields: dict[str, Any] = {}
             if self.snapshot.verified:
                 for name, spec in self.fields_cfg.items():
@@ -380,7 +404,13 @@ class PineTelemetryBridge:
             self.snapshot.sampled_at = now
         except (OSError, PineError, ValueError, TypeError) as exc:
             self.snapshot.available = False
+            self.snapshot.verified = False
             self.snapshot.stale = True
+            self.snapshot.fields = {}
+            self._jak1_resolver = None
+            self._resolver_identity = None
+            self._schema_fields = {}
+            self._next_schema_at = 0.0
             self.snapshot.error = str(exc)
             self._next_retry_at = now + self.retry_interval
             self.client.close()
