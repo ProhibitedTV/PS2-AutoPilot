@@ -7,6 +7,7 @@ from ps2_autopilot.jak_skill_engine import ActiveSkill
 from ps2_autopilot.jak_objectives import GeyserObjective
 from ps2_autopilot.spatial_progress import SpatialProgressMonitor, SpatialRouteCycleMonitor
 from ps2_autopilot.spatial_world import SpatialWorldGraph
+from ps2_autopilot.spatial_route import SpatialRouteTracker
 
 from .base import ProfileContext
 from .jak_and_daxter_v15 import VisualGoal
@@ -67,6 +68,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.world_graph: SpatialWorldGraph | None = None
         self.world_graph_advisory_route: tuple[str, ...] | None = None
         self.world_graph_next_plan_at = 0.0
+        self.world_graph_route_tracker = SpatialRouteTracker()
 
     def _completed_scout_target(self, goal: VisualGoal) -> bool:
         flies = self.objective.flies_delta
@@ -199,6 +201,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             return
         scope = f"{game_id}:{crc}:jak1-goal-symbols-v1:{self.world_graph_area}"
         if self.world_graph is None or self.world_graph.scope != scope:
+            self.world_graph_route_tracker.interrupt()
             self.world_graph_advisory_route = None
             self.world_graph_next_plan_at = 0.0
             if self.world_graph is not None:
@@ -221,7 +224,31 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             or self.objective.stage in {GeyserObjective.RETURN_WARP, GeyserObjective.COMPLETE}
         ):
             self.world_graph_advisory_route = None
+            self.world_graph_route_tracker.interrupt()
             return
+        token = (graph.scope, graph.continuity_epoch)
+        tracker = self.world_graph_route_tracker
+        was_tracking = tracker.active
+        tracker.observe(start, ctx.now, token=token)
+        if was_tracking and not tracker.active:
+            self.world_graph_advisory_route = None
+            self.world_graph_next_plan_at = max(self.world_graph_next_plan_at, ctx.now + 5.0)
+            return
+        if tracker.active:
+            remaining = tracker.route[tracker.index:]
+            if graph.cell_size == self.experience.bucket_size and any(
+                self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
+                for key in remaining
+            ):
+                tracker.interrupt()
+                self.world_graph_advisory_route = None
+                self.world_graph_next_plan_at = max(self.world_graph_next_plan_at, ctx.now + 5.0)
+                return
+            else:
+                self.world_graph_advisory_route = remaining
+                return
+        elif tracker.status != "idle":
+            self.world_graph_advisory_route = None
         if self.world_graph_advisory_route and self.world_graph_advisory_route[0] != start:
             self.world_graph_advisory_route = None
         if ctx.now < self.world_graph_next_plan_at:
@@ -234,8 +261,11 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             and self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
         )
         self.world_graph_advisory_route = graph.exploration_route(start, blocked=blocked)
+        if self.world_graph_advisory_route:
+            tracker.start(self.world_graph_advisory_route, cell=start, now=ctx.now, token=token)
 
     def _reset_world_graph_continuity(self) -> None:
+        self.world_graph_route_tracker.interrupt()
         self.world_graph_advisory_route = None
         if self.world_graph is not None:
             self.world_graph.reset_continuity()
@@ -398,6 +428,9 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 "jak_world_graph_nodes": len(self.world_graph.nodes) if self.world_graph else 0,
                 "jak_world_graph_observed_edges": len(self.world_graph.edges) if self.world_graph else 0,
                 "jak_world_graph_advisory_route": list(self.world_graph_advisory_route or ()),
+                "jak_world_graph_shadow_route_status": self.world_graph_route_tracker.status,
+                "jak_world_graph_shadow_next_cell": self.world_graph_route_tracker.next_cell,
+                "jak_world_graph_shadow_waypoints_reached": self.world_graph_route_tracker.index,
                 "jak_spatial_watchdog_active_v22": self.spatial_progress.anchor is not None,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
