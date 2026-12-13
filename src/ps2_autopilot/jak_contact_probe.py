@@ -93,6 +93,7 @@ def read_contact_fields(resolver: Jak1GoalResolver) -> dict[str, Any]:
         "pine_contact_verified": True,
         "pine_contact_status_offset": CSHAPE_MOVING_STATUS_OFFSET,
         "pine_contact_root_offset": root_offset,
+        "pine_contact_root_ptr": f"0x{root_ptr:08X}",
         "pine_contact_status": status,
         "pine_contact_status_hex": f"0x{status:016X}",
         "jak_on_surface": on_surface,
@@ -103,41 +104,97 @@ def read_contact_fields(resolver: Jak1GoalResolver) -> dict[str, Any]:
     }
 
 
-def sample(client: PineClient, *, expected_game_id: str | None, expected_crc: str | None) -> dict[str, Any]:
-    title = client.title()
-    game_id = client.game_id()
-    crc = client.uuid()
-    status = client.status()
-    title_ok = "jak and daxter" in title.lower()
-    game_id_ok = not expected_game_id or game_id.upper() == expected_game_id.upper()
-    crc_ok = not expected_crc or crc.lower() == expected_crc.lower()
-    identity_ok = bool(title_ok and game_id_ok and crc_ok)
-    if not identity_ok:
-        raise JakContactProbeError(
-            "PINE identity gate failed: "
-            f"title={title!r}, game_id={game_id!r}, crc={crc!r}"
-        )
-    if status != "running":
-        raise JakContactProbeError(f"PCSX2 is not running gameplay state: {status}")
+class JakContactSession:
+    """Reuse discovered symbols only within a supervised live read session.
 
-    resolver = Jak1GoalResolver(client)
-    semantic = resolver.snapshot()
-    if semantic.get("pine_semantic_schema") != SEMANTIC_SCHEMA:
-        raise JakContactProbeError("Jak semantic resolver did not return the verified GOAL schema")
-    contact = read_contact_fields(resolver)
-    return {
-        "timestamp": time.monotonic(),
-        "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "pine_available": True,
-        "pine_verified": True,
-        "pine_stale": False,
-        "pine_game_title": title,
-        "pine_game_id": game_id,
-        "pine_game_crc": crc,
-        "pine_status": status,
-        **semantic,
-        **contact,
-    }
+    Cache addresses, never live object values. Recheck identity and live
+    pointers on every read; invalidate the cache after any failed read.
+    """
+
+    def __init__(self, client: PineClient) -> None:
+        self.client = client
+        self.resolver: Jak1GoalResolver | None = None
+        self.identity: tuple[str, str, str] | None = None
+
+    def reset(self) -> None:
+        self.resolver = None
+        self.identity = None
+
+    def _identity(self) -> tuple[str, str, str, str]:
+        return (
+            self.client.title(), self.client.game_id(),
+            self.client.uuid(), self.client.status(),
+        )
+
+    def sample(
+        self, client: PineClient, *, expected_game_id: str | None,
+        expected_crc: str | None,
+    ) -> dict[str, Any]:
+        if client is not self.client:
+            self.reset()
+            raise JakContactProbeError("contact session client changed")
+        started = time.monotonic()
+        try:
+            title, game_id, crc, status = self._identity()
+            identity = (title, game_id, crc)
+            if (
+                "jak and daxter" not in title.lower()
+                or (expected_game_id and game_id.upper() != expected_game_id.upper())
+                or (expected_crc and crc.lower() != expected_crc.lower())
+            ):
+                raise JakContactProbeError(
+                    f"PINE identity gate failed: title={title!r}, game_id={game_id!r}, crc={crc!r}"
+                )
+            if status != "running":
+                raise JakContactProbeError(f"PCSX2 is not running gameplay state: {status}")
+            warm = self.resolver is not None and self.identity == identity
+            if not warm:
+                self.resolver = Jak1GoalResolver(client)
+                self.identity = identity
+            resolver = self.resolver
+            symbols = resolver.build_symbol_map()
+            names = (*resolver.REQUIRED_SYMBOLS, "collide-shape-moving")
+            if "target" in symbols:
+                names += ("target",)
+            live = resolver.refresh_symbol_values(names)
+            semantic = resolver.snapshot()
+            if (
+                semantic.get("pine_semantic_schema") != SEMANTIC_SCHEMA
+                or semantic.get("pine_schema_verified") is not True
+            ):
+                raise JakContactProbeError("Jak semantic resolver did not return the verified GOAL schema")
+            contact = read_contact_fields(resolver)
+            if semantic.get("pine_target_root_ptr") != contact["pine_contact_root_ptr"]:
+                raise JakContactProbeError("target root changed during semantic/contact read")
+            if self._identity() != (title, game_id, crc, status):
+                raise JakContactProbeError("PINE identity or status changed during read")
+            # A changed slot or root at the end invalidates the whole sample.
+            latest = client.read32_many(symbol.address for symbol in live.values())
+            if list(latest) != [symbol.value for symbol in live.values()]:
+                raise JakContactProbeError("live GOAL symbol changed during read")
+            root, _ = resolver._find_target_root(live["*target*"].value)
+            if f"0x{root:08X}" != contact["pine_contact_root_ptr"]:
+                raise JakContactProbeError("target root changed during read")
+            ended = time.monotonic()
+            return {
+                "timestamp": ended,
+                "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "pine_available": True, "pine_verified": True, "pine_stale": False,
+                "pine_game_title": title, "pine_game_id": game_id,
+                "pine_game_crc": crc, "pine_status": status,
+                "pine_contact_cache_warm": warm,
+                "pine_contact_read_ms": (ended - started) * 1000.0,
+                **semantic, **contact,
+            }
+        except Exception:
+            self.reset()
+            raise
+
+
+def sample(client: PineClient, *, expected_game_id: str | None, expected_crc: str | None) -> dict[str, Any]:
+    return JakContactSession(client).sample(
+        client, expected_game_id=expected_game_id, expected_crc=expected_crc,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -165,12 +222,13 @@ def main(argv: list[str] | None = None) -> int:
 
     client = PineClient(args.host, args.port, args.timeout)
     output = None
+    session = JakContactSession(client)
     try:
         if args.output is not None:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             output = args.output.open("a", encoding="utf-8")
         for index in range(args.samples):
-            row = sample(
+            row = session.sample(
                 client,
                 expected_game_id=args.expected_game_id,
                 expected_crc=args.expected_crc,
