@@ -71,6 +71,10 @@ class TracingController(Controller):
         self.seq = 0
         self.decision_id: int | None = None
         self._last_stick: dict[str, tuple[float, float, float]] = {}
+        self._command_sticks = {"left_stick": (0.0, 0.0), "right_stick": (0.0, 0.0)}
+        self._command_epoch = 0
+        self._command_buttons: set[str] = set()
+        self._command_state_known = False
 
     @staticmethod
     def _utc_now() -> str:
@@ -102,6 +106,21 @@ class TracingController(Controller):
             )
         )
 
+    def command_snapshot(self) -> dict[str, Any]:
+        """Exact forwarded commands, not emulator readback or physical input."""
+        return {
+            "known": self._command_state_known,
+            "epoch": self._command_epoch,
+            "left": list(self._command_sticks["left_stick"]),
+            "right": list(self._command_sticks["right_stick"]),
+            "held": sorted(self._command_buttons),
+        }
+
+    def _record_stick_state(self, key: str, x: float, y: float) -> None:
+        if self._command_sticks[key] != (x, y):
+            self._command_epoch += 1
+            self._command_sticks[key] = (x, y)
+
     def _stick_should_log(self, key: str, x: float, y: float) -> bool:
         now = time.monotonic()
         last = self._last_stick.get(key)
@@ -118,31 +137,43 @@ class TracingController(Controller):
 
     def tap(self, action: str, duration: float = 0.08) -> None:
         self._emit("tap", action=action, duration=float(duration))
+        self._command_epoch += 1
         self.inner.tap(action, duration)
 
     def hold(self, action: str) -> None:
         self._emit("hold", action=action)
+        self._command_epoch += 1
         self.inner.hold(action)
+        self._command_buttons.add(action)
 
     def release(self, action: str) -> None:
         self._emit("release", action=action)
+        self._command_epoch += 1
         self.inner.release(action)
+        self._command_buttons.discard(action)
 
     def release_all(self) -> None:
         self._emit("release_all")
+        self._command_epoch += 1
         self.inner.release_all()
+        self._command_sticks = {"left_stick": (0.0, 0.0), "right_stick": (0.0, 0.0)}
+        self._command_buttons.clear()
+        self._command_state_known = True
+        self._last_stick.clear()
 
     def set_left_stick(self, x: float, y: float) -> None:
         x, y = float(x), float(y)
         if self._stick_should_log("left_stick", x, y):
             self._emit("left_stick", x=x, y=y)
         self.inner.set_left_stick(x, y)
+        self._record_stick_state("left_stick", x, y)
 
     def set_right_stick(self, x: float, y: float) -> None:
         x, y = float(x), float(y)
         if self._stick_should_log("right_stick", x, y):
             self._emit("right_stick", x=x, y=y)
         self.inner.set_right_stick(x, y)
+        self._record_stick_state("right_stick", x, y)
 
 
 class RuntimeObserver:
