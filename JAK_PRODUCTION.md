@@ -265,3 +265,21 @@ enforce command ownership, release inputs on every exit, reject hazards and
 unvalidated edges, and verify fresh semantic sample timing. Do not interpret
 shadow-policy stalls as failed real traversal or promote its outputs to
 production before native validation.
+
+
+### Verified traversal failure memory
+
+The observed graph accepts explicit, independently verified traversal outcomes
+for existing directed edges. One verified stall or timeout reduces equal-hop
+route preference; two consecutive verified failures exclude the edge from
+advisory planning. An independently verified arrival clears the streak.
+Interruptions, lost orientation, lost ownership and shadow outcomes must not
+be recorded as failures. Passive position observations do not clear a block.
+An existing blocked connection can only be rehabilitated through separately
+verified traversal, not by automatic retries. Failure streaks and the eight
+most recent attempt IDs per edge persist with the graph; callers must submit
+unique IDs and never replay older outcomes outside that deduplication window.
+The optional graph field remains readable alongside older graph files.
+The Jak profile interrupts advisory routes crossing blocked connections and
+reports their count. No production caller yet records real execution outcomes;
+this requires native waypoint execution and verified controller ownership.
