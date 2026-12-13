@@ -75,6 +75,7 @@ class TracingController(Controller):
         self._last_stick: dict[str, tuple[float, float, float]] = {}
         self._command_sticks = {"left_stick": (0.0, 0.0), "right_stick": (0.0, 0.0)}
         self._command_epoch = 0
+        self._command_revision = 0
         self._command_session = uuid.uuid4().hex
         self._command_buttons: set[str] = set()
         self._command_state_known = False
@@ -120,7 +121,13 @@ class TracingController(Controller):
             "held": sorted(self._command_buttons),
         }
 
+    @property
+    def command_revision(self) -> int:
+        """Count all forwarded calls, including identical stick commands."""
+        return self._command_revision
+
     def _forward(self, method: Callable, *args: Any) -> None:
+        self._command_revision += 1
         try:
             method(*args)
         except Exception:
