@@ -176,3 +176,18 @@ def test_stalled_attempt_is_reviewable_but_never_updates_graph(tmp_path):
     assert pad.calls[-1] == ("reset",)
     assert e.outcome()["eligible_for_review"]
     assert not e.graph.edge_attempts
+
+
+def test_release_failure_is_visible_and_never_reviewable(tmp_path, monkeypatch):
+    e, pad = setup(tmp_path)
+    assert begin(e)
+    e.step(obs(e), now=1.5)
+    def fail():
+        raise RuntimeError("reset failed")
+    monkeypatch.setattr(pad, "release_all", fail)
+    with pytest.raises(RuntimeError, match="reset failed"):
+        e.close()
+    assert e.status == "release-failed"
+    assert e.outcome()["release_status"] == "failed"
+    assert not e.outcome()["eligible_for_review"]
+    assert not e.controller.command_snapshot()["known"]
