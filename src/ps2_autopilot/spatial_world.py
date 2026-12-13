@@ -15,6 +15,8 @@ class SpatialWorldGraph:
     """
 
     VERSION = 1
+    FAILURE_LIMIT = 2
+    RECENT_ATTEMPTS = 8
 
     def __init__(
         self, path: str | Path, *, scope: str, cell_size: float,
@@ -36,6 +38,8 @@ class SpatialWorldGraph:
         self.save_interval = save_interval
         self.nodes: dict[str, int] = {}
         self.edges: dict[tuple[str, str], int] = {}
+        self.edge_failures: dict[tuple[str, str], int] = {}
+        self.edge_attempts: dict[tuple[str, str], list[str]] = {}
         self.dirty = False
         self.last_save_at = 0.0
         self.continuity_epoch = 0
@@ -87,6 +91,41 @@ class SpatialWorldGraph:
         self.previous_cell = key
         self.previous_at = now
 
+    def record_traversal_outcome(
+        self, source: str, target: str, *, outcome: str, attempt_id: str,
+        execution_verified: bool,
+    ) -> bool:
+        """Record a terminal outcome of an independently verified real attempt.
+
+        Callers must verify controller ownership, source/target and continuity.
+        Shadow predictions, interruptions and unknown edges cannot alter memory.
+        Recent attempt IDs provide bounded duplicate protection per edge.
+        """
+        edge = (source, target)
+        if (
+            execution_verified is not True or edge not in self.edges
+            or outcome not in {"arrived", "stalled", "timed-out"}
+            or not isinstance(attempt_id, str) or not attempt_id.strip()
+            or len(attempt_id) > 128
+        ):
+            return False
+        recent = self.edge_attempts.setdefault(edge, [])
+        if attempt_id in recent:
+            return False
+        recent.append(attempt_id)
+        del recent[:-self.RECENT_ATTEMPTS]
+        if outcome == "arrived":
+            self.edge_failures.pop(edge, None)
+        else:
+            self.edge_failures[edge] = min(
+                self.FAILURE_LIMIT, self.edge_failures.get(edge, 0) + 1,
+            )
+        self.dirty = True
+        return True
+
+    def edge_blocked(self, source: str, target: str) -> bool:
+        return self.edge_failures.get((source, target), 0) >= self.FAILURE_LIMIT
+
     def _reachable_paths(
         self, start: str, *, min_observations: int, max_hops: int,
         blocked: frozenset[str],
@@ -98,11 +137,17 @@ class SpatialWorldGraph:
             return {}
         adjacency: dict[str, list[str]] = {}
         for (source, target), count in self.edges.items():
-            if count >= min_observations and target not in blocked:
+            if (
+                count >= min_observations and target not in blocked
+                and not self.edge_blocked(source, target)
+            ):
                 adjacency.setdefault(source, []).append(target)
         # Stable order: prefer repeatedly observed connections among equal-hop paths.
         for source, targets in adjacency.items():
-            targets.sort(key=lambda target: (-self.edges[(source, target)], target))
+            targets.sort(key=lambda target: (
+                self.edge_failures.get((source, target), 0),
+                -self.edges[(source, target)], target,
+            ))
         paths = {start: (start,)}
         queue = deque([start])
         while queue:
@@ -175,6 +220,28 @@ class SpatialWorldGraph:
                     and type(count) is int and count > 0
                 ):
                     self.edges[(a, b)] = count
+            outcomes = raw.get("traversal_outcomes", [])
+            if isinstance(outcomes, list):
+                for row in outcomes:
+                    if not isinstance(row, list) or len(row) != 4:
+                        continue
+                    a, b, failures, attempts = row
+                    if (
+                        not isinstance(a, str) or not isinstance(b, str)
+                        or (a, b) not in self.edges
+                        or type(failures) is not int or not 0 <= failures <= self.FAILURE_LIMIT
+                        or not isinstance(attempts, list) or not 1 <= len(attempts) <= self.RECENT_ATTEMPTS
+                        or not all(isinstance(v, str) and v.strip() and len(v) <= 128 for v in attempts)
+                        or len(set(attempts)) != len(attempts)
+                        or failures > len(attempts)
+                    ):
+                        continue
+                    edge = (a, b)
+                    if failures:
+                        self.edge_failures[edge] = failures
+                    else:
+                        self.edge_failures.pop(edge, None)
+                    self.edge_attempts[edge] = attempts
         except (OSError, ValueError, TypeError):
             return
 
@@ -189,6 +256,10 @@ class SpatialWorldGraph:
             "cell_size": self.cell_size,
             "nodes": self.nodes,
             "edges": [[a, b, count] for (a, b), count in self.edges.items()],
+            "traversal_outcomes": [
+                [a, b, self.edge_failures.get((a, b), 0), attempts]
+                for (a, b), attempts in self.edge_attempts.items()
+            ],
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
