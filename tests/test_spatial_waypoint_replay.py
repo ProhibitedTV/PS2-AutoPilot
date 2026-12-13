@@ -63,7 +63,10 @@ def test_discontinuity_prevents_old_orientation_advice(break_type):
     )
     report = replay_waypoints(REFERENCE, [a, b, c])
     assert report["advice_intervals"] == 0
-    assert report["rows"][-1]["suggested_stick"] is None if break_type != "unreviewed" else report["rows"][-1]["status"] == "invalid-interval"
+    if break_type == "unreviewed":
+        assert report["rows"][-1]["status"] == "invalid-interval"
+    else:
+        assert report["rows"][-1]["suggested_stick"] is None
 
 
 def test_endpoint_progress_is_recorded_not_attributed_to_suggestion():
@@ -79,3 +82,39 @@ def test_endpoint_progress_is_recorded_not_attributed_to_suggestion():
 def test_replay_limit_is_enforced():
     with pytest.raises(ValueError, match="row limit"):
         replay_waypoints(REFERENCE, sequence(), max_rows=2)
+
+
+def test_cli_requires_review_and_matching_scope(tmp_path, capsys):
+    import json
+    from dataclasses import asdict
+    from ps2_autopilot.spatial_waypoint_replay_cli import main
+
+    def sample(stick, seconds):
+        return {"stick": stick, "seconds": seconds,
+                "displacement": [v * seconds for v in stick]}
+
+    reference = {
+        "schema": "spatial-movement-capture-v1",
+        "game_id": "TEST", "game_crc": "ABCD", "area": "test-area",
+        "camera_context": "reference", "fixed_camera_grounded_intervals_reviewed": True,
+        "training": [sample(v, .5) for v in ((.6, 0.), (-.6, 0.), (0., .6), (0., -.6))],
+        "validation": [sample(v, .75) for v in ((.4, .4), (-.4, .4))],
+    }
+    replay = {
+        "schema": "spatial-waypoint-capture-v1",
+        "game_id": "TEST", "game_crc": "ABCD", "area": "test-area",
+        "independent_replay_reviewed": True,
+        "intervals": [asdict(row) for row in sequence()],
+    }
+    a, b = tmp_path / "reference.json", tmp_path / "replay.json"
+    a.write_text(json.dumps(reference))
+    b.write_text(json.dumps(replay))
+    original = b.read_bytes()
+    assert main([str(a), str(b)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["prediction_within_budget"] == 1
+    assert b.read_bytes() == original
+    replay["game_crc"] = "OTHER"
+    b.write_text(json.dumps(replay))
+    with pytest.raises(SystemExit):
+        main([str(a), str(b)])
