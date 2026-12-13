@@ -245,3 +245,23 @@ suppresses advice. Endpoint proximity is not dwell-confirmed arrival. Recorded
 progress belongs to the recorded controller input, not to the unexecuted
 suggestion. This replay neither establishes traversability nor validates
 counterfactual movement; production controller authority remains unchanged.
+
+
+### Bounded waypoint movement policy (library only)
+
+`BoundedWaypointPolicy` in `spatial_waypoint_policy.py` is a pure state machine
+that proposes analog commands; it does not control PCSX2. A caller must supply
+an independently observed safe waypoint, fresh trusted grounded X/Z,
+a consistent context token, and confirmation that the prior recommendation
+owned the intervening movement. Start requires a fresh orientation estimate.
+The policy reduces stick magnitude as the remaining distance decreases,
+outputs neutral inside the arrival radius, and requires continuous dwell
+before marking arrival. It stops on unsafe context, missing/nonmonotonic
+observations, discontinuities, lost ownership, stale orientation, insufficient
+progress or the fixed attempt deadline. The default limits are experimental
+offline parameters, not measured native Jak behavior. Neutral commands are
+recommendations, not proof that the emulator has stopped. An integration must
+enforce command ownership, release inputs on every exit, reject hazards and
+unvalidated edges, and verify fresh semantic sample timing. Do not interpret
+shadow-policy stalls as failed real traversal or promote its outputs to
+production before native validation.
