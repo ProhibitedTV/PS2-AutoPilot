@@ -217,3 +217,31 @@ requires fresh corroborating samples; neutral right-stick input alone is not
 camera evidence. The tracker is a library component, not yet called by the
 production profile. Native replay and calibration are prerequisites to any
 live shadow-mode integration or controller authority.
+
+
+### Offline waypoint steering replay
+
+Use the reviewed reference capture described above and an independent native
+movement capture with schema `spatial-waypoint-capture-v1`, matching `game_id`,
+`game_crc`, and `area`, and `independent_replay_reviewed: true` only after
+reviewing the evidence. Each `intervals` entry contains monotonic
+`start_at`, `end_at`, world X/Z pairs `start`, `end`, normalized two-axis
+`stick`, a previously observed X/Z `waypoint` selected before the interval,
+a `context` string identifying continuous movement context, and `reviewed: true`
+only for a validated grounded unobstructed interval. Change the context label
+across discontinuities, input-owner or camera-context changes. Retain the
+original trace and video for auditing; do not use synthetic coordinates as
+native evidence.
+
+```shell
+python -m ps2_autopilot.spatial_waypoint_replay_cli reference.json replay.json
+```
+
+The read-only report makes each prediction and steering recommendation from
+prior orientation evidence, before updating with that interval's displacement.
+It reports actual recorded-input velocity error, distance progress, endpoint
+radius and advice coverage. Missing orientation or interrupted context
+suppresses advice. Endpoint proximity is not dwell-confirmed arrival. Recorded
+progress belongs to the recorded controller input, not to the unexecuted
+suggestion. This replay neither establishes traversability nor validates
+counterfactual movement; production controller authority remains unchanged.
