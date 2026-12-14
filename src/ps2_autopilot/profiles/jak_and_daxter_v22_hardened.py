@@ -10,6 +10,7 @@ from ps2_autopilot.spatial_world import SpatialWorldGraph
 from ps2_autopilot.spatial_route import SpatialRouteTracker
 
 from .base import ProfileContext
+from .jak_and_daxter import JakPhase
 from .jak_and_daxter_v15 import VisualGoal
 from .jak_and_daxter_v22 import JakAndDaxterV22Profile as _JakAndDaxterV22BaseProfile
 
@@ -75,6 +76,16 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         # or restart the opening. The supervisor creates a fresh policy on reboot.
         self.v22_boot_slot_selected_at: float | None = None
         self.v22_boot_save_completed = False
+        self._shore_exit_pending: tuple[float, float, tuple[float, float, float]] | None = None
+        self._shore_exit_sample_at: float | None = None
+        self._shore_exit_last_position: tuple[float, float, float] | None = None
+        self._swim_failed_legs = 0
+        self._swim_sweep_direction = 0.0
+        self._swim_sweep_count = 0
+        self.v22_swim_sweeps = 0
+        self.v22_shore_exit_reentries = 0
+        self.v22_shore_wall_stalls = 0
+        self.v22_swim_recovery_exhausted = False
 
     def _read_ocr_title_gate(self, ctx: ProfileContext) -> bool:
         super()._read_ocr_title_gate(ctx)
@@ -396,6 +407,9 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
     def tick(self, controller: Controller, ctx: ProfileContext) -> str:
         self._spatial_watchdog_serviced = False
         action = super().tick(controller, ctx)
+        if self.phase == JakPhase.DEATH:
+            self._clear_pending_shore_exit()
+            self._reset_swim_sweeps()
         if not self._spatial_watchdog_serviced:
             # Menus, presentation, special modes and other exclusive owners
             # bypass the on-foot mobility monitor. Do not count that time.
@@ -458,19 +472,104 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         # cadence rather than forcing disk I/O on the gameplay tick.
         self.experience.maybe_save(ctx.now)
 
+    def _start_water_uturn(self, ctx: ProfileContext, *, reason: str) -> None:
+        super()._start_water_uturn(ctx, reason=reason)
+        if self.water_ratio_total < 0.60 or self.water_near_shore:
+            return
+        self._swim_failed_legs += 1
+        if self._swim_failed_legs < 2:
+            return
+        if self._swim_sweep_count >= 5:
+            self.v22_swim_recovery_exhausted = True
+            return
+        # In open water, slightly different left/right blue ratios are not a
+        # shore bearing. Sweep consistently instead of undoing the last turn.
+        if not self._swim_sweep_direction:
+            self._swim_sweep_direction = self.water_nav_direction
+        self.water_nav_direction = self._swim_sweep_direction
+        self.water_nav_mode_until = ctx.now + max(self.water_uturn_seconds, 1.65)
+        self.water_direction_locked_until = self.water_nav_mode_until + self.water_direction_lock_seconds
+        self._swim_sweep_count += 1
+        self.v22_swim_sweeps += 1
+
+    def _water_escape(self, controller: Controller, ctx: ProfileContext) -> str:
+        if self.v22_swim_recovery_exhausted:
+            self.water_watchdog_uturn_pending = False
+            self._neutral_once(controller)
+            self.current_action = "jak: V22 swim recovery exhausted; neutral hold"
+            return self.current_action
+        return super()._water_escape(controller, ctx)
+
+    def _clear_pending_shore_exit(self) -> None:
+        self._shore_exit_pending = None
+        self._shore_exit_sample_at = None
+        self._shore_exit_last_position = None
+
     def _refresh_water_state(self, ctx: ProfileContext) -> None:
         was_active = self.water_escape_active
-        previous_direction = float(getattr(self, "water_nav_direction", 0.0))
+        previous_direction = self.water_nav_direction
         super()._refresh_water_state(ctx)
 
-        if was_active and not self.water_escape_active:
-            # V16 has already converted the same successful heading into an 8-second
-            # inland commitment by the time control returns here. Reuse that evidence
-            # for persistent route learning instead of making future avoidance guess.
-            direction = previous_direction or float(getattr(self, "shore_exit_direction", 0.0))
-            if direction == 0.0:
-                direction = -1.0 if float(getattr(self, "route_bias", 0.0)) > 0.0 else 1.0
+        if self.water_escape_active:
+            if not was_active:
+                # A short false-dry gap must not erase the failed sweep budget.
+                if self._shore_exit_pending is not None or ctx.now < self.shore_exit_commit_until:
+                    self.v22_shore_exit_reentries += 1
+                self.shore_exit_commit_until = 0.0
+                self._clear_pending_shore_exit()
+            return
+
+        # The unfiltered center crop can report high water on shadowed sand.
+        # Require the coherent foreground to be dry in Jak's direction of travel.
+        if (
+            self.shoreline_risk.active
+            or self.water_geometry_confirmed
+            or self.shoreline_risk.center > max(0.10, self.water_release_ratio)
+        ):
+            self._clear_pending_shore_exit()
+            return
+        position = self._raw_position(ctx) if self.learning_position_validated else None
+        if position is None or self._semantic_grounded(ctx) is False:
+            self._clear_pending_shore_exit()
+            return
+        if was_active:
+            self._shore_exit_pending = (ctx.now, previous_direction or self.shore_exit_direction, position)
+            self._shore_exit_sample_at = ctx.now
+            self._shore_exit_last_position = position
+            return
+        pending = self._shore_exit_pending
+        if pending is None or self._shore_exit_sample_at is None:
+            return
+        started_at, direction, origin = pending
+        if ctx.now - self._shore_exit_sample_at > 1.0 or ctx.now >= self.shore_exit_commit_until:
+            self._clear_pending_shore_exit()
+            return
+        last_position = self._shore_exit_last_position
+        if last_position is None or self._distance(last_position, position) > self.learning_position_validation_max:
+            self._clear_pending_shore_exit()
+            return
+        self._shore_exit_sample_at = ctx.now
+        self._shore_exit_last_position = position
+        age = ctx.now - started_at
+        displacement = self._distance(origin, position)
+        if age >= 1.5 and displacement < 0.35:
+            # Real trace: the old eight-second inland commit ran into a rock
+            # wall with effectively unchanged position. Let normal land recovery
+            # pick a new heading, but never learn this attempted exit as a win.
+            self.shore_exit_commit_until = ctx.now
+            self.v22_shore_wall_stalls += 1
+            self._clear_pending_shore_exit()
+            return
+        if age >= 2.0 and displacement >= 2.0:
             self._remember_successful_water_escape(ctx, direction=direction)
+            self._clear_pending_shore_exit()
+            self._reset_swim_sweeps()
+
+    def _reset_swim_sweeps(self) -> None:
+        self._swim_failed_legs = 0
+        self._swim_sweep_direction = 0.0
+        self._swim_sweep_count = 0
+        self.v22_swim_recovery_exhausted = False
 
     def telemetry(self, ctx: ProfileContext) -> dict:
         state = super().telemetry(ctx)
@@ -495,6 +594,10 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
                 "jak_spatial_watchdog_active_v22": self.spatial_progress.anchor is not None,
                 "jak_learning_water_danger_floor_v22": round(self.v22_water_danger_floor, 3),
                 "jak_learning_water_escape_events_v22": self.v22_water_escape_learning_events,
+                "jak_shore_exit_reentries_v22": self.v22_shore_exit_reentries,
+                "jak_shore_wall_stalls_v22": self.v22_shore_wall_stalls,
+                "jak_swim_sweeps_v22": self.v22_swim_sweeps,
+                "jak_swim_recovery_exhausted_v22": self.v22_swim_recovery_exhausted,
                 "jak_learning_last_water_escape_direction_v22": (
                     "R" if self.v22_last_water_escape_direction > 0.0
                     else "L" if self.v22_last_water_escape_direction < 0.0
