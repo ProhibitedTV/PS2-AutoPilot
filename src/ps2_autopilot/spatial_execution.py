@@ -17,6 +17,7 @@ class ExecutionObservation:
     commands: dict
     command_revision: int
     safe: bool
+    read_ended_at: float | None = None
 
 
 class SupervisedWaypointExecution:
