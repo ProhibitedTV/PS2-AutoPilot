@@ -382,3 +382,24 @@ The existing outer PINE polling and identity refresh cadences remain in place;
 cached polls retain their original sample timestamp. This is not an atomic
 emulator snapshot, a native latency measurement, or newly verified ground
 contact. Production navigation authority is unchanged.
+
+
+### Supervised orientation refresh
+
+`jak_orientation_lab.review_orientation_interval` connects real observation
+pairs to the movement orientation tracker between supervised attempts.
+Take both observations during one unchanged nonzero stick command, with no
+held buttons or right-stick input. The operator must independently confirm
+unobstructed grounded movement, continuous camera context and exclusive
+controller ownership; the endpoint snapshots and command revision are
+necessary but not sufficient proof. Retain the complete native trace/video.
+The adapter checks read time bounds, fresh end observation, scope, matching
+commands/revision and bounded horizontal/vertical displacement. It estimates
+duration from the midpoint of the conservative interval bounds, and timestamps
+the resulting estimate at the earliest possible end time. Two independent
+consistent movement directions are required by the orientation tracker.
+Rejected intervals invalidate the previous estimate; active waypoint attempts
+cannot be recalibrated through this helper. The function sends no commands,
+does not claim measured camera yaw and never enables production movement.
+Native validation and a supervised source of reviewed movement intervals remain
+required. Do not relabel a synthetic interval as native evidence.
