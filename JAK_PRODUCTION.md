@@ -2,7 +2,7 @@
 
 `jak_and_daxter` is game #2 for PS2 AutoPilot. Madden NFL 2005 remains isolated as the soak-tested game #1 profile; none of the Jak policy below is shared with Madden.
 
-The registered production profile is currently **Jak V21**. “Production-candidate” means the real boot/save/gameplay path is operational and the agent can run unattended, not that it can yet complete Geyser Rock reliably.
+The registered production profile is currently **Jak V22 (hardened)**. “Production-candidate” means the real boot/save/gameplay path is operational and the agent can run unattended, not that it can yet complete Geyser Rock reliably.
 
 ## Live-proven lifecycle
 
@@ -17,7 +17,7 @@ PRESS START
  -> GEYSER ROCK GAMEPLAY
 ```
 
-The save-file selector is no longer an uncalibrated blind-confirm boundary. Save/overwrite screens own input ahead of locomotion, and the overwrite confirmation can be recovered even when AutoPilot starts while already parked on that screen. Unknown or destructive save semantics still fail closed.
+V22 handles the title, New Game, and first slot as a one-way boot sequence. A create/overwrite prompt can own input only within eight seconds of the pilot selecting a slot, with OCR confirmation of the prompt and a clear current YES/NO highlight. It may confirm only once. A fresh pilot started on an existing overwrite prompt will not confirm it. Once gameplay is established, boot-menu detections cannot take the controls. Rehearse with copies of memory cards; do not qualify a run on original cards.
 
 Modern PCSX2 Qt window attachment is supported by executable/PID identity rather than requiring the render-window title to contain `PCSX2`.
 

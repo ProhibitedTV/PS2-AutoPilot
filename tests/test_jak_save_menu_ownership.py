@@ -210,3 +210,53 @@ def test_visual_overwrite_fallback_rejects_destructive_ocr_even_with_layout():
     assert p.save_prompt_visible is False
     assert controller.taps == []
     assert "fail closed" in action
+
+
+def test_v22_ignores_visual_save_prompt_in_confirmed_gameplay():
+    from ps2_autopilot.profiles.jak_and_daxter_v22_hardened import JakAndDaxterV22Profile
+
+    p = JakAndDaxterV22Profile({"mode": "production", "ocr_enabled": False})
+    p.ocr = FakeOCR("")
+    p.gameplay_session_established = True
+    frame = visual_overwrite_frame(p, selected="yes")
+    controller = FakeController()
+
+    assert p._save_menu_preflight(controller, context(frame)) is None
+    assert not p.save_prompt_visible
+    assert controller.taps == []
+    assert p.v20_menu_preemptions == 0
+
+
+def test_v22_save_prompt_needs_recent_slot_and_text_and_can_confirm_once():
+    from ps2_autopilot.profiles.jak_and_daxter_v22_hardened import JakAndDaxterV22Profile
+
+    p = JakAndDaxterV22Profile({"mode": "production", "ocr_enabled": False})
+    p.campaign_launch_at = 10.0
+    p.v22_boot_slot_selected_at = 12.0
+    controller = FakeController()
+    frame = visual_overwrite_frame(p, selected="yes")
+
+    p.ocr = FakeOCR("")
+    assert p._save_menu_preflight(controller, context(frame, 13.0)) is None
+    p.ocr = FakeOCR(OVERWRITE_TEXT)
+    assert p._save_menu_preflight(controller, context(frame, 21.0)) is None
+    # A genuine prompt immediately after a new slot selection is still supported.
+    p.v22_boot_slot_selected_at = 22.0
+    assert "verified YES" in p._save_menu_preflight(controller, context(frame, 23.0))
+    assert p._save_menu_preflight(controller, context(frame, 24.0)) is None
+    assert controller.taps == [("cross", 0.08)]
+
+
+def test_v22_does_not_relaunch_from_late_cutscene_menu_detection():
+    from ps2_autopilot.profiles.jak_and_daxter_v22_hardened import JakAndDaxterV22Profile
+
+    p = JakAndDaxterV22Profile({"mode": "production", "ocr_enabled": False})
+    p.ocr = FakeOCR("NEW GAME LOAD GAME OPTIONS BACK")
+    p.campaign_launch_at = 10.0
+    p.v22_boot_slot_selected_at = 12.0
+    frame = np.zeros((576, 1024, 3), dtype=np.uint8)
+    controller = FakeController()
+
+    p.tick(controller, context(frame, 80.0))
+    assert not p.main_menu_visible
+    assert controller.taps == []
