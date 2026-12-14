@@ -63,7 +63,7 @@ def read_observation(
     if scene_safe() is not True:
         raise WaypointLabError("scene safety changed during read")
     # Timestamp the earliest possible sample time, not the end of the read.
-    return ExecutionObservation(xyz, started, token, before, revision, True)
+    return ExecutionObservation(xyz, started, token, before, revision, True, read_ended_at=ended)
 
 
 def make_observer(
