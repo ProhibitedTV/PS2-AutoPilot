@@ -85,6 +85,14 @@ def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
 
 
 def _finite_xyz(row: dict[str, Any]) -> tuple[float, float, float] | None:
+    # PINE resolves positions during the opening; that is not route evidence.
+    if (
+        row.get("game_phase") != "gameplay"
+        or row.get("jak_gameplay_session_established") is not True
+        or row.get("jak_area") != "geyser_rock"
+        or row.get("pine_stale") is not False
+    ):
+        return None
     if row.get("pine_schema_verified") is not True:
         return None
     if row.get("pine_semantic_schema") != SEMANTIC_SCHEMA:
@@ -118,7 +126,7 @@ def capture_node(manifest: dict[str, Any], node_id: str, trace_path: Path) -> di
         pass
     if chosen is None:
         raise RouteCalibrationError(
-            f"{trace_path} contains no verified {SEMANTIC_SCHEMA} XYZ samples"
+            f"{trace_path} contains no verified {SEMANTIC_SCHEMA} XYZ samples during controllable Geyser Rock gameplay"
         )
 
     row, xyz = chosen
@@ -227,7 +235,12 @@ def validate_edge(
     target_hit: tuple[int, dict[str, Any]] | None = None
     sample_count = 0
 
-    for index, (row, xyz) in enumerate(_verified_samples(trace_path)):
+    for index, row in enumerate(_records(trace_path)):
+        xyz = _finite_xyz(row)
+        if xyz is None:
+            # Do not join opposite sides of a cutscene, stale read, or area change.
+            source_hit = None
+            continue
         sample_count += 1
         if source_hit is None and _distance(xyz, source_xyz) <= radius_m:
             source_hit = index, row
