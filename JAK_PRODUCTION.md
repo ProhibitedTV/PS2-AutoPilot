@@ -364,3 +364,21 @@ Warm and time the contact probe before attempting movement; stop on any
 rejected observation during execution. The existing one-shot sample function
 remains available. No runtime policy changes or native measurements are
 claimed by the implementation; multi-read PINE snapshots are not atomic.
+
+
+### Production live semantic pointer refresh
+
+The automatic Jak PINE bridge now uses `live_snapshot` for each scheduled
+successful poll. Discovered symbol addresses are reused only after checking
+their anchor and names; live target/game-info/type slots are reread, and
+changed slots or target root during decoding invalidate the sample. Failed
+schema reads discard the resolver and respect the existing discovery retry
+interval. Transport failures clear previously published fields and force fresh
+discovery on reconnect. Paused/shutdown emulator state or configured identity
+mismatch suppresses automatic schema decoding. Automatic symbol discovery
+cannot unlock manually configured memory fields without their own identity gate.
+
+The existing outer PINE polling and identity refresh cadences remain in place;
+cached polls retain their original sample timestamp. This is not an atomic
+emulator snapshot, a native latency measurement, or newly verified ground
+contact. Production navigation authority is unchanged.

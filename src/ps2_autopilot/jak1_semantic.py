@@ -429,6 +429,25 @@ class Jak1GoalResolver:
             raise Jak1SemanticError(f"{name}={value!r} failed sanity validation")
         return rounded
 
+    def live_snapshot(self) -> dict[str, object]:
+        """Refresh live object slots and reject pointer changes during decoding.
+
+        Symbol discovery is reused, but cached addresses and current values are
+        verified independently. The result is not an atomic emulator snapshot.
+        """
+        symbols = self.build_symbol_map()
+        names = self.REQUIRED_SYMBOLS + (("target",) if "target" in symbols else ())
+        live = self.refresh_symbol_values(names)
+        data = self.snapshot()
+        latest = self.reader.read32_many(symbol.address for symbol in live.values())
+        if list(latest) != [symbol.value for symbol in live.values()]:
+            raise Jak1SemanticError("live GOAL symbol changed during read")
+        if "pine_target_root_ptr" in data:
+            root, _ = self._find_target_root(live["*target*"].value)
+            if f"0x{root:08X}" != data["pine_target_root_ptr"]:
+                raise Jak1SemanticError("target root changed during read")
+        return data
+
     def snapshot(self) -> dict[str, object]:
         symbols = self.build_symbol_map()
         target_ptr = int(symbols["*target*"].value)
