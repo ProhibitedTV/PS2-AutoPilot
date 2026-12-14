@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from typing import Any, Iterable
 
+from .jak1_semantic import JAK1_SEMANTIC_SCHEMA
 from .jak_benchmark import _normalize_record
 from .spatial_calibration import MovementSample
 
@@ -32,7 +33,7 @@ def _sample(row: dict[str, Any], game_id: str, game_crc: str) -> tuple[dict | No
     if (
         row.get("pine_available") is not True or row.get("pine_verified") is not True
         or row.get("pine_stale") is not False or row.get("pine_schema_verified") is not True
-        or row.get("pine_semantic_schema") != "jak1-goal-symbols-v1"
+        or row.get("pine_semantic_schema") != JAK1_SEMANTIC_SCHEMA
     ):
         return None, "semantic-trust"
     if (
@@ -150,6 +151,7 @@ def extract_candidates(
     return {
         "schema": "spatial-movement-candidates-v1", "game_id": game_id,
         "game_crc": game_crc, "area": area, "camera_context": camera_context,
+        "semantic_schema": JAK1_SEMANTIC_SCHEMA,
         "fixed_camera_grounded_intervals_reviewed": False,
         "candidates": candidates, "rejected": dict(sorted(rejected.items())),
         "review_required": True,

@@ -29,6 +29,7 @@ def semantic_state(index: int, *, grounded: bool | None = None) -> dict:
         "pine_verified": True,
         "pine_stale": False,
         "pine_schema_verified": True,
+        "pine_semantic_schema": "jak1-goal-symbols-v2",
         "pine_game_id": "SCUS-97124",
         "pine_game_crc": "1b3976ab",
         "jak_x": index * 0.20,
@@ -119,3 +120,14 @@ def test_identity_expectation_mismatch_is_explicit(tmp_path):
 
     assert report["criteria"]["stable_identity"]["passed"] is False
     assert report["passed"] is False
+
+
+def test_legacy_shifted_axes_are_not_verified_movement(tmp_path):
+    states = [
+        dict(semantic_state(index, grounded=index not in {2, 3}),
+             pine_semantic_schema="jak1-goal-symbols-v1")
+        for index in range(6)
+    ]
+    report = validate(write_verbose(tmp_path / "old.jsonl", states))
+    assert report["passed"] is False
+    assert report["rejected_rows"]["coordinate-schema-incompatible"] == 6

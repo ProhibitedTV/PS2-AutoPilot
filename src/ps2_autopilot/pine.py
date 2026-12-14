@@ -7,7 +7,7 @@ import struct
 import time
 from typing import Any, Iterable
 
-from .jak1_semantic import Jak1GoalResolver, Jak1SemanticError
+from .jak1_semantic import JAK1_SEMANTIC_SCHEMA, Jak1GoalResolver, Jak1SemanticError
 
 
 class PineError(RuntimeError):
@@ -339,7 +339,7 @@ class PineTelemetryBridge:
             fields = {
                 "pine_schema_verified": False,
                 "pine_schema_error": str(exc),
-                "pine_semantic_schema": "jak1-goal-symbols-v1",
+                "pine_semantic_schema": JAK1_SEMANTIC_SCHEMA,
             }
             # A scan can be substantial. Do not rerun it every 250 ms while the game
             # is still booting/loading or if the current build does not match.

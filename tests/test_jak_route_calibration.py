@@ -28,7 +28,7 @@ def _state(x: float, y: float, z: float, *, timestamp: float) -> dict[str, objec
         "state": {
             "timestamp": timestamp,
             "pine_schema_verified": True,
-            "pine_semantic_schema": "jak1-goal-symbols-v1",
+            "pine_semantic_schema": "jak1-goal-symbols-v2",
             "game_phase": "gameplay",
             "jak_gameplay_session_established": True,
             "jak_area": "geyser_rock",
@@ -60,7 +60,7 @@ def test_capture_node_requires_verified_semantic_xyz_and_uses_latest_sample(tmp_
                 "state": {
                     "timestamp": 1.0,
                     "pine_schema_verified": False,
-                    "pine_semantic_schema": "jak1-goal-symbols-v1",
+                    "pine_semantic_schema": "jak1-goal-symbols-v2",
                     "jak_x": 999.0,
                     "jak_y": 999.0,
                     "jak_z": 999.0,
@@ -175,3 +175,22 @@ def test_opening_coordinates_cannot_calibrate_or_join_route(tmp_path: Path) -> N
     ])
     with pytest.raises(RouteCalibrationError, match="did not prove ordered traversal"):
         validate_edge(manifest, 0, trace, radius_m=1.0)
+
+
+def test_shifted_xyz_logs_and_old_manifests_cannot_calibrate(tmp_path: Path) -> None:
+    from ps2_autopilot.jak_route_calibration import load_manifest
+
+    legacy = _state(15.0, 992.0, 1.0 / 4096.0, timestamp=1.0)
+    legacy["state"]["pine_semantic_schema"] = "jak1-goal-symbols-v1"
+    trace = _trace(tmp_path / "legacy.jsonl", [legacy])
+    with pytest.raises(RouteCalibrationError, match="contains no verified"):
+        capture_node(new_manifest(), "warp_start", trace)
+
+    manifest = new_manifest()
+    manifest["semantic_schema"] = "jak1-goal-symbols-v1"
+    path = tmp_path / "legacy-route.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(RouteCalibrationError, match="incompatible coordinate schema"):
+        load_manifest(path)
+    with pytest.raises(RouteCalibrationError, match="incompatible coordinate schema"):
+        check_manifest(manifest)

@@ -22,6 +22,8 @@ def main(argv: list[str] | None = None) -> int:
         for field in ("game_id", "game_crc", "area"):
             if capture.get(field) != raw[field]:
                 raise ValueError(f"replay identity mismatch: {field}")
+        if capture.get("semantic_schema") != raw.get("semantic_schema"):
+            raise ValueError("replay semantic schema mismatch")
         if capture.get("independent_replay_reviewed") is not True:
             raise ValueError("independent replay and recorded waypoint review required")
         rows = capture["intervals"]

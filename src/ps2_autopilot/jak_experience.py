@@ -7,6 +7,9 @@ import math
 from typing import Iterable
 
 
+XYZ_CELL_PREFIX = "xyz:v2:"
+
+
 @dataclass
 class ExperienceCell:
     visits: int = 0
@@ -113,7 +116,7 @@ class JakExperienceMemory:
             return None
         size = self.bucket_size
         coords = tuple(int(math.floor(float(v) / size)) for v in position)
-        return f"xyz:{coords[0]}:{coords[1]}:{coords[2]}"
+        return f"{XYZ_CELL_PREFIX}{coords[0]}:{coords[1]}:{coords[2]}"
 
     @staticmethod
     def _unique(keys: Iterable[str | None]) -> tuple[str, ...]:

@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 
 from ps2_autopilot.controllers.base import Controller
+from ps2_autopilot.jak1_semantic import JAK1_SEMANTIC_SCHEMA
+from ps2_autopilot.jak_experience import XYZ_CELL_PREFIX
 from ps2_autopilot.jak_skill_engine import ActiveSkill
 from ps2_autopilot.jak_objectives import GeyserObjective
 from ps2_autopilot.spatial_progress import SpatialProgressMonitor, SpatialRouteCycleMonitor
@@ -195,11 +197,11 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         if (
             not game_id or not crc
             or ctx.semantic.get("pine_schema_verified") is not True
-            or ctx.semantic.get("pine_semantic_schema") != "jak1-goal-symbols-v1"
+            or ctx.semantic.get("pine_semantic_schema") != JAK1_SEMANTIC_SCHEMA
         ):
             self._reset_world_graph_continuity()
             return
-        scope = f"{game_id}:{crc}:jak1-goal-symbols-v1:{self.world_graph_area}"
+        scope = f"{game_id}:{crc}:{JAK1_SEMANTIC_SCHEMA}:{self.world_graph_area}"
         if self.world_graph is None or self.world_graph.scope != scope:
             self.world_graph_route_tracker.interrupt()
             self.world_graph_advisory_route = None
@@ -238,7 +240,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
             remaining = tracker.route[tracker.index:]
             if any(graph.edge_blocked(a, b) for a, b in zip(remaining, remaining[1:])) or (
                 graph.cell_size == self.experience.bucket_size and any(
-                    self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
+                    self.experience.score((XYZ_CELL_PREFIX + key,)) >= self.learning_danger_threshold
                     for key in remaining
                 )
             ):
@@ -260,7 +262,7 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         blocked = frozenset(
             key for key in graph.nodes
             if graph.cell_size == self.experience.bucket_size
-            and self.experience.score(("xyz:" + key,)) >= self.learning_danger_threshold
+            and self.experience.score((XYZ_CELL_PREFIX + key,)) >= self.learning_danger_threshold
         )
         self.world_graph_advisory_route = graph.exploration_route(start, blocked=blocked)
         if self.world_graph_advisory_route:

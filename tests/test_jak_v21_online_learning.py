@@ -200,3 +200,12 @@ def test_completed_escape_checks_displacement_before_learning(tmp_path, x, succe
     assert p.experience.score((key,)) == pytest.approx(2.0 if success else 2.25)
     p._finish_learned_avoidance(ctx(6.0, x=x))
     assert p.learning_avoid_successes + p.learning_avoid_failures == 1
+
+
+def test_old_xyz_danger_keys_do_not_apply_to_corrected_axes(tmp_path) -> None:
+    memory = JakExperienceMemory(tmp_path / "legacy.json", bucket_size=1.0)
+    memory.mark(("xyz:1:2:3",), now=4.0, event="old-drift", danger=4.0)
+    key = memory.position_key((1.2, 2.3, 3.4))
+    assert key == "xyz:v2:1:2:3"
+    assert memory.score((key,)) == 0.0
+    assert memory.score(("xyz:1:2:3",)) == 4.0
