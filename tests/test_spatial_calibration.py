@@ -106,3 +106,16 @@ def test_read_only_capture_report_requires_identity_and_review(tmp_path, capsys)
     path.write_text(json.dumps(capture), encoding="utf-8")
     with pytest.raises(SystemExit):
         main([str(path)])
+
+
+def test_reviewed_jak_calibration_rejects_legacy_coordinates():
+    from ps2_autopilot.spatial_calibration_cli import reviewed_calibration
+
+    raw = {
+        "schema": "spatial-movement-capture-v1", "game_id": "SCUS-97124",
+        "game_crc": "1b3976ab", "area": "geyser_rock", "camera_context": "fixed",
+        "semantic_schema": "jak1-goal-symbols-v1",
+        "fixed_camera_grounded_intervals_reviewed": True,
+    }
+    with pytest.raises(ValueError, match="incompatible Jak coordinate schema"):
+        reviewed_calibration(raw)

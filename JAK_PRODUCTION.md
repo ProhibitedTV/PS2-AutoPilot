@@ -61,6 +61,16 @@ On the validated retail build, the semantic resolver has live-resolved the GOAL 
 
 Schema resolution is stronger than blindly trusting every emitted coordinate. V21 will not create persistent XYZ learning keys until the live position fields demonstrate plausible movement. Until then, the learning layer can use a brightness-resistant visual scene fingerprint. This prevents a bad/static semantic sample from teaching the agent that unrelated hazards all occur at one coordinate.
 
+### Coordinate schema change
+
+Use `jak1-goal-symbols-v2` for new spatial captures. The previous reader treated
+the boxed GOAL pointer as the start of the aligned allocation, shifting the
+vectors by one float. Its reported Z was the constant W component, not a world
+axis. Old traces still document footage and collectible counters, but cannot
+recover the missing coordinate. Recollect waypoints and camera movement fits.
+Old learned XYZ keys and graph files are preserved in separate namespaces; they
+do not advise the corrected runtime.
+
 ## Persistent consequence learning
 
 V21 is intentionally a small online experience system rather than live neural-network training. It is designed to change behavior after a few meaningful outcomes:

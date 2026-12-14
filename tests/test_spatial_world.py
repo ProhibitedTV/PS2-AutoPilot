@@ -61,7 +61,7 @@ def test_jak_graph_requires_explicit_area_and_verified_build(tmp_path):
         np.zeros((32, 32, 3), dtype=np.uint8), 0., None, 1.,
         semantic={
             "pine_available": True, "pine_verified": True,
-            "pine_schema_verified": True, "pine_semantic_schema": "jak1-goal-symbols-v1",
+            "pine_schema_verified": True, "pine_semantic_schema": "jak1-goal-symbols-v2",
             "pine_game_id": "TEST", "pine_game_crc": "ABCD",
             "jak_grounded": True, "jak_x": 0.1, "jak_y": 0., "jak_z": 0.,
         },
@@ -146,7 +146,7 @@ def test_jak_advisory_planning_is_gated_and_discards_interrupted_route(tmp_path)
     p.objective = PlannerSnapshot(replan_due=True)
     p._refresh_world_graph_advice(ctx)
     assert p.world_graph_advisory_route == ("0:0:0", "1:0:0", "2:0:0")
-    p.experience.mark(("xyz:1:0:0",), now=11., event="danger", danger=10.)
+    p.experience.mark(("xyz:v2:1:0:0",), now=11., event="danger", danger=10.)
     p._refresh_world_graph_advice(replace(ctx, now=16.))
     assert p.world_graph_advisory_route is None
     p.world_graph_advisory_route = ("0:0:0", "1:0:0")

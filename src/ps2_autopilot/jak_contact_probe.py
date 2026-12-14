@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-from .jak1_semantic import Jak1GoalResolver, Jak1SemanticError
+from .jak1_semantic import JAK1_SEMANTIC_SCHEMA, Jak1GoalResolver, Jak1SemanticError
 from .pine import PineClient, PineError
 
 
@@ -27,7 +27,7 @@ CSHAPE_ONSURF = 1 << 0
 CSHAPE_ONGROUND = 1 << 1
 CSHAPE_ON_WATER = 1 << 10
 KNOWN_LOW_STATUS_MASK = (1 << 30) - 1
-SEMANTIC_SCHEMA = "jak1-goal-symbols-v1"
+SEMANTIC_SCHEMA = JAK1_SEMANTIC_SCHEMA
 CONTACT_SCHEMA = "jak1-cshape-moving-status-v1"
 
 

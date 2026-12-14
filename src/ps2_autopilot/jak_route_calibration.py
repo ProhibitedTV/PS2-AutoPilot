@@ -7,11 +7,12 @@ import math
 from pathlib import Path
 from typing import Any, Iterable
 
-from ps2_autopilot.jak_benchmark import _records
+from .jak1_semantic import JAK1_SEMANTIC_SCHEMA
+from .jak_benchmark import _records
 
 
 SCHEMA = "ps2-autopilot-jak-route-v1"
-SEMANTIC_SCHEMA = "jak1-goal-symbols-v1"
+SEMANTIC_SCHEMA = JAK1_SEMANTIC_SCHEMA
 EDGE_TYPES = (
     "WALK",
     "GAP_JUMP",
@@ -76,7 +77,13 @@ def load_manifest(path: Path) -> dict[str, Any]:
         raise RouteCalibrationError(
             f"unsupported route manifest schema {value.get('schema')!r}; expected {SCHEMA!r}"
         )
+    _require_coordinate_schema(value)
     return value
+
+
+def _require_coordinate_schema(manifest: dict[str, Any]) -> None:
+    if manifest.get("semantic_schema") != SEMANTIC_SCHEMA:
+        raise RouteCalibrationError("incompatible coordinate schema; recapture the route in a new manifest")
 
 
 def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
@@ -117,6 +124,7 @@ def _verified_samples(path: Path) -> Iterable[tuple[dict[str, Any], tuple[float,
 
 
 def capture_node(manifest: dict[str, Any], node_id: str, trace_path: Path) -> dict[str, Any]:
+    _require_coordinate_schema(manifest)
     nodes = manifest.get("nodes")
     if not isinstance(nodes, dict) or node_id not in nodes:
         raise RouteCalibrationError(f"unknown route node {node_id!r}")
@@ -149,6 +157,7 @@ def add_edge(
     *,
     bidirectional: bool = False,
 ) -> dict[str, Any]:
+    _require_coordinate_schema(manifest)
     nodes = manifest.get("nodes")
     if not isinstance(nodes, dict) or source not in nodes or target not in nodes:
         raise RouteCalibrationError("edge endpoints must name nodes already present in the manifest")
@@ -207,6 +216,7 @@ def validate_edge(
     if not math.isfinite(radius_m) or not 0.1 <= radius_m <= 25.0:
         raise RouteCalibrationError("edge validation radius must be between 0.1 and 25 meters")
     edges = manifest.get("edges")
+    _require_coordinate_schema(manifest)
     nodes = manifest.get("nodes")
     if not isinstance(edges, list) or not 0 <= edge_index < len(edges):
         raise RouteCalibrationError(f"edge index {edge_index} is out of range")
@@ -271,6 +281,7 @@ def validate_edge(
 
 
 def check_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    _require_coordinate_schema(manifest)
     nodes = manifest.get("nodes")
     edges = manifest.get("edges")
     problems: list[str] = []

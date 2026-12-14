@@ -23,6 +23,11 @@ def read_observation(
     """Read one contact-gated sample without issuing controller inputs."""
     if not game_id or not game_crc or token[0] != execution.graph.scope:
         raise WaypointLabError("explicit game identity and matching scope required")
+    if (
+        game_id.upper() == "SCUS-97124"
+        and not token[0].startswith(f"{game_id}:{game_crc.lower()}:{SEMANTIC_SCHEMA}:")
+    ):
+        raise WaypointLabError("incompatible Jak graph coordinate scope")
     if scene_safe() is not True:
         raise WaypointLabError("supervised scene safety not confirmed")
     before = execution.controller.command_snapshot()

@@ -74,15 +74,17 @@ def _retail_like_memory() -> FakeMemory:
     # GOAL basic `trs` has a 16-byte basic header, followed by trans/rot/scale.
     # Keep scale at +48 as (1,1,1) to reproduce the live SCUS-97124 signature
     # that exposed the old bug: +48 was incorrectly decoded as transv.
-    mem.write_f32(root_ptr + 16, 4096.0)
-    mem.write_f32(root_ptr + 20, 8192.0)
-    mem.write_f32(root_ptr + 24, 12288.0)
+    mem.write_f32(root_ptr + 12, 4096.0)
+    mem.write_f32(root_ptr + 16, 8192.0)
+    mem.write_f32(root_ptr + 20, 12288.0)
+    mem.write_f32(root_ptr + 24, 1.0)
+    mem.write_f32(root_ptr + 44, 1.0)
     mem.write_f32(root_ptr + 48, 1.0)
     mem.write_f32(root_ptr + 52, 1.0)
-    mem.write_f32(root_ptr + 56, 1.0)
-    mem.write_f32(root_ptr + 64, 2048.0)
-    mem.write_f32(root_ptr + 68, 0.0)
-    mem.write_f32(root_ptr + 72, -4096.0)
+    mem.write_f32(root_ptr + 60, 2048.0)
+    mem.write_f32(root_ptr + 64, 0.0)
+    mem.write_f32(root_ptr + 68, -4096.0)
+    mem.write_f32(root_ptr + 72, 1.0)
 
     mem.write_f32(game_info_ptr + 16, 5.0)
     mem.write_f32(game_info_ptr + 20, 12.0)
@@ -117,7 +119,7 @@ def test_jak1_goal_symbols_self_resolve_without_absolute_addresses():
     )
     state = resolver.snapshot()
     assert state["pine_schema_verified"] is True
-    assert state["pine_semantic_schema"] == "jak1-goal-symbols-v1"
+    assert state["pine_semantic_schema"] == "jak1-goal-symbols-v2"
     assert state["power_cells"] == 1
     assert state["precursor_orbs"] == 12
     assert state["scout_flies"] == 2
@@ -212,7 +214,7 @@ def test_contact_session_reuses_discovery_but_refreshes_target_and_game_info(mon
     mem.write32(target - 4, 0x00500204)
     mem.write32(target + 128, root)
     mem.write32(root - 4, 0x00500404)
-    mem.write_f32(root + 16, 16384.0)
+    mem.write_f32(root + 12, 16384.0)
     mem.write32(root + 0x110, 0)
     mem.write32(info - 4, 0x00500304)
     mem.write_f32(info + 92, 3.0)

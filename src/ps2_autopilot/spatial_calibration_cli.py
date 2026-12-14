@@ -5,6 +5,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
+from .jak1_semantic import JAK1_SEMANTIC_SCHEMA
 from .spatial_calibration import MovementCalibration, MovementSample, fit_movement_calibration
 
 
@@ -14,6 +15,11 @@ def reviewed_calibration(raw: object) -> MovementCalibration:
     for field in ("game_id", "game_crc", "area", "camera_context"):
         if not isinstance(raw.get(field), str) or not raw[field].strip():
             raise ValueError(f"missing capture identity: {field}")
+    if (
+        raw["game_id"].upper() == "SCUS-97124"
+        and raw.get("semantic_schema") != JAK1_SEMANTIC_SCHEMA
+    ):
+        raise ValueError("incompatible Jak coordinate schema; recapture movement")
     if raw.get("fixed_camera_grounded_intervals_reviewed") is not True:
         raise ValueError("capture must be reviewed for fixed camera, grounded movement and input ownership")
 

@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from typing import Any, Iterable
 
+from .jak1_semantic import JAK1_SEMANTIC_SCHEMA
 from .jak_benchmark import _records
 
 
@@ -77,6 +78,8 @@ def _trusted(row: dict[str, Any]) -> tuple[bool, str]:
         return False, "pine-stale"
     if row.get("pine_schema_verified") is not True:
         return False, "schema-unverified"
+    if row.get("pine_semantic_schema") != JAK1_SEMANTIC_SCHEMA:
+        return False, "coordinate-schema-incompatible"
     return True, "trusted"
 
 

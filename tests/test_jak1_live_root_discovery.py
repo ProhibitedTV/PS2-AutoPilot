@@ -54,15 +54,17 @@ def _write_valid_trsqv(mem: FakeMemory, root: int, actual_type: int) -> None:
     mem.write32(root - 4, actual_type)
     # GOAL basic header occupies +0..+15. trs vectors start at +16, with scale
     # at +48 and trsqv's first appended vector (transv) at +64.
-    mem.write_f32(root + 16, 4096.0)
-    mem.write_f32(root + 20, 8192.0)
-    mem.write_f32(root + 24, 12288.0)
+    mem.write_f32(root + 12, 4096.0)
+    mem.write_f32(root + 16, 8192.0)
+    mem.write_f32(root + 20, 12288.0)
+    mem.write_f32(root + 24, 1.0)
+    mem.write_f32(root + 44, 1.0)
     mem.write_f32(root + 48, 1.0)
     mem.write_f32(root + 52, 1.0)
-    mem.write_f32(root + 56, 1.0)
-    mem.write_f32(root + 64, 2048.0)
-    mem.write_f32(root + 68, 0.0)
-    mem.write_f32(root + 72, -4096.0)
+    mem.write_f32(root + 60, 2048.0)
+    mem.write_f32(root + 64, 0.0)
+    mem.write_f32(root + 68, -4096.0)
+    mem.write_f32(root + 72, 1.0)
 
 
 def test_target_root_structural_scan_is_not_bound_to_process_size_metadata():

@@ -16,6 +16,7 @@ SYMBOL_SCAN_END = 0x02000000  # retail PS2 EE RAM is 32 MiB
 SYMBOL_MAP_BYTES = 0xFF00
 METER_LENGTH = 4096.0
 TARGET_ROOT_SCAN_BYTES = 0x1000
+JAK1_SEMANTIC_SCHEMA = "jak1-goal-symbols-v2"
 TYPE_PARENT_OFFSET = 0x4
 TYPE_ANCESTRY_MAX_DEPTH = 32
 
@@ -73,13 +74,13 @@ class Jak1GoalResolver:
     GAME_INFO_BUZZER_TOTAL_OFFSET = 88
     GAME_INFO_FUEL_OFFSET = 92
 
-    # `trs` is a GOAL basic, not a structure. Its object payload reserves a 16-byte
-    # basic header before the three inherited inline vectors: trans @ +16, rot @ +32,
-    # scale @ +48. `trsqv` then appends transv at +64. Live SCUS-97124 made the old
-    # mistake obvious: reading +48 as velocity produced the constant scale (1,1,1)
-    # while reading +0 as position produced the basic header (0,0,0).
-    TRSQV_TRANS_OFFSET = 16
-    TRSQV_TRANSV_OFFSET = 64
+    # OpenGOAL's data pointer is four bytes past the base of a boxed
+    # basic (its type tag lives at pointer - 4). The aligned vector
+    # fields are at object-base +16 and +64, hence pointer +12 and +60.
+    # Retail SCUS-97124 confirms the old +16/+64 read (Y, Z, W); W=1
+    # was incorrectly displayed as the constant 0.000244140625 m.
+    TRSQV_TRANS_OFFSET = 12
+    TRSQV_TRANSV_OFFSET = 60
 
     def __init__(
         self,
@@ -451,7 +452,7 @@ class Jak1GoalResolver:
         scout_flies = self._count(buzzer_total, 112, "scout_flies")
 
         data: dict[str, object] = {
-            "pine_semantic_schema": "jak1-goal-symbols-v1",
+            "pine_semantic_schema": JAK1_SEMANTIC_SCHEMA,
             "pine_schema_verified": True,
             "pine_s7": f"0x{self.find_s7():08X}",
             "pine_symbol_count": len(symbols),

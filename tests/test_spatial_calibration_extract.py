@@ -12,7 +12,7 @@ def row(t=1.0, x=0.0, decision=1):
     return {
         "pine_game_id": "TEST", "pine_game_crc": "ABCD",
         "pine_available": True, "pine_verified": True, "pine_stale": False,
-        "pine_schema_verified": True, "pine_semantic_schema": "jak1-goal-symbols-v1",
+        "pine_schema_verified": True, "pine_semantic_schema": "jak1-goal-symbols-v2",
         "jak_phase": "gameplay", "jak_control_mode": "on_foot",
         "watchdog_recovery": False, "savestate_reload": False,
         "jak_grounded": True, "jak_x": x, "jak_y": 0.0, "jak_z": 0.0,
