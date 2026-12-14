@@ -70,6 +70,61 @@ class JakAndDaxterV22Profile(_JakAndDaxterV22BaseProfile):
         self.world_graph_next_plan_at = 0.0
         self.world_graph_route_tracker = SpatialRouteTracker()
 
+        # Boot menus are a one-way transaction. Green foliage and the emulator
+        # chrome can resemble menu ROIs; they must not interrupt actual gameplay
+        # or restart the opening. The supervisor creates a fresh policy on reboot.
+        self.v22_boot_slot_selected_at: float | None = None
+        self.v22_boot_save_completed = False
+
+    def _read_ocr_title_gate(self, ctx: ProfileContext) -> bool:
+        super()._read_ocr_title_gate(ctx)
+        launched = self.campaign_launch_at is not None
+        playing = self.gameplay_session_established
+        if launched or playing:
+            self.title_gate_visible = False
+            self.main_menu_visible = False
+            self.new_game_selected = False
+        self.save_file_selector_visible = bool(
+            self.save_file_selector_visible
+            and launched
+            and not playing
+            and self.v22_boot_slot_selected_at is None
+        )
+        slot_at = self.v22_boot_slot_selected_at
+        visible, kind, _ = self._save_prompt_evidence(self.last_ocr_text)
+        # Do not turn a visual-only match into approval to create/overwrite a save.
+        # Require both prompt text and an unambiguous current YES/NO highlight.
+        self.save_prompt_visible = bool(
+            self.save_prompt_visible
+            and not playing
+            and not self.v22_boot_save_completed
+            and slot_at is not None
+            and 0.0 <= ctx.now - slot_at <= 8.0
+            and visible
+            and kind in {"create", "overwrite", "save"}
+            and self.save_yes_selected != self.save_no_selected
+        )
+        if not self.save_prompt_visible:
+            self.save_target_requested_at = None
+        return bool(
+            self.title_gate_visible or self.main_menu_visible
+            or self.save_file_selector_visible or self.save_prompt_visible
+        )
+
+    def _save_file_selector_gate(self, controller: Controller, ctx: ProfileContext) -> str:
+        before = self.save_file_confirms
+        action = super()._save_file_selector_gate(controller, ctx)
+        if self.save_file_confirms > before:
+            self.v22_boot_slot_selected_at = ctx.now
+        return action
+
+    def _save_prompt_gate(self, controller: Controller, ctx: ProfileContext) -> str:
+        before = self.save_prompt_confirms
+        action = super()._save_prompt_gate(controller, ctx)
+        if self.save_prompt_confirms > before:
+            self.v22_boot_save_completed = True
+        return action
+
     def _completed_scout_target(self, goal: VisualGoal) -> bool:
         flies = self.objective.flies_delta
         return bool(

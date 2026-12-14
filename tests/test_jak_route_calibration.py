@@ -29,6 +29,10 @@ def _state(x: float, y: float, z: float, *, timestamp: float) -> dict[str, objec
             "timestamp": timestamp,
             "pine_schema_verified": True,
             "pine_semantic_schema": "jak1-goal-symbols-v1",
+            "game_phase": "gameplay",
+            "jak_gameplay_session_established": True,
+            "jak_area": "geyser_rock",
+            "pine_stale": False,
             "pine_target_root_offset": 120,
             "jak_x": x,
             "jak_y": y,
@@ -150,3 +154,24 @@ def test_check_manifest_never_calls_partial_calibration_ready() -> None:
     manifest["edges"][0]["validated"] = True
     report = check_manifest(manifest)
     assert report["ready"] is True
+
+
+def test_opening_coordinates_cannot_calibrate_or_join_route(tmp_path: Path) -> None:
+    manifest = new_manifest()
+    opening = _state(9.9, 0.0, 0.0, timestamp=2.0)
+    opening["state"]["game_phase"] = "unknown"
+    opening["state"]["jak_gameplay_session_established"] = False
+    opening_trace = _trace(tmp_path / "opening.jsonl", [opening])
+    with pytest.raises(RouteCalibrationError, match="controllable Geyser Rock gameplay"):
+        capture_node(manifest, "warp_start", opening_trace)
+
+    manifest["nodes"]["warp_start"]["xyz"] = [0.0, 0.0, 0.0]
+    manifest["nodes"]["first_cell_path"]["xyz"] = [10.0, 0.0, 0.0]
+    manifest = add_edge(manifest, "warp_start", "first_cell_path", "walk")
+    trace = _trace(tmp_path / "interrupted.jsonl", [
+        _state(0, 0, 0, timestamp=1.0),
+        opening,
+        _state(10, 0, 0, timestamp=3.0),
+    ])
+    with pytest.raises(RouteCalibrationError, match="did not prove ordered traversal"):
+        validate_edge(manifest, 0, trace, radius_m=1.0)
