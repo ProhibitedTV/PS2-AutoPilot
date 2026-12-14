@@ -311,3 +311,84 @@ def test_lab_sampler_exception_releases_controller(tmp_path):
         run_lab(e, clock, observe)
     assert pad.calls[-1] == ("reset",)
     assert not e.active
+
+
+def orientation_interval(e, t, stick, start, end):
+    e.controller.set_left_stick(*stick)
+    return (
+        replace(obs(e, t, start), read_ended_at=t + .01),
+        replace(obs(e, t + .5, end), read_ended_at=t + .51),
+    )
+
+
+def review_interval(e, a, b, **kwargs):
+    from ps2_autopilot.jak_orientation_lab import review_orientation_interval
+    options = {"now": b.sampled_at + .02, "interval_reviewed": True}
+    options.update(kwargs)
+    return review_orientation_interval(e, a, b, **options)
+
+
+def test_supervised_orientation_recalibrates_from_independent_rotated_intervals(tmp_path):
+    e, pad = setup(tmp_path)
+    e.policy.orientation.reset()
+    a, b = orientation_interval(e, 2., (.6, 0.), (.2, 0., .2), (.2, 0., .5))
+    first = review_interval(e, a, b)
+    assert first["accepted_interval"]
+    assert first["orientation"] is None
+    a, b = orientation_interval(e, 2.6, (0., .6), (.2, 0., .5), (-.1, 0., .5))
+    before = list(pad.calls)
+    second = review_interval(e, a, b)
+    assert second["accepted_interval"]
+    assert second["orientation"]["radians"] == pytest.approx(1.57079632679)
+    assert second["duration_bounds"] == pytest.approx([.49, .51])
+    assert second["native_validation_claimed"] is False
+    assert pad.calls == before
+    e.controller.release_all()
+    assert e.policy.orientation.current(3.2, token=TOKEN) is not None
+    assert e.policy.orientation.current(4.2, token=TOKEN) is None
+
+
+@pytest.mark.parametrize("failure", [
+    "unreviewed", "competing", "unsafe", "stale", "missing-bounds",
+    "slow-read", "vertical", "stationary", "different-context", "held-button",
+])
+def test_orientation_rejection_invalidates_prior_estimate(tmp_path, failure):
+    e, pad = setup(tmp_path)
+    if failure == "held-button":
+        e.controller.hold("cross")
+    a, b = orientation_interval(e, 1.6, (.6, 0.), (.2, 0., .2), (.5, 0., .2))
+    options = {}
+    if failure == "unreviewed":
+        options["interval_reviewed"] = False
+    elif failure == "competing":
+        e.controller.set_left_stick(.6, 0.)
+    elif failure == "unsafe":
+        b = replace(b, safe=False)
+    elif failure == "stale":
+        options["now"] = 3.
+    elif failure == "missing-bounds":
+        a = replace(a, read_ended_at=None)
+    elif failure == "slow-read":
+        a = replace(a, read_ended_at=a.sampled_at + .12)
+    elif failure == "vertical":
+        b = replace(b, position=(.5, .3, .2))
+    elif failure == "stationary":
+        b = replace(b, position=a.position)
+    elif failure == "different-context":
+        b = replace(b, token=(TOKEN[0], 2))
+    before = list(pad.calls)
+    result = review_interval(e, a, b, **options)
+    assert not result["accepted_interval"]
+    assert e.policy.orientation.estimate is None
+    assert pad.calls == before
+
+
+def test_orientation_review_cannot_mutate_an_active_attempt(tmp_path):
+    e, pad = setup(tmp_path)
+    assert begin(e)
+    estimate = e.policy.orientation.estimate
+    a = obs(e)
+    result = review_interval(e, a, a)
+    assert result["reason"] == "attempt-active"
+    assert e.policy.orientation.estimate == estimate
+    e.close()
